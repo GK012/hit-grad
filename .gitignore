@@ -1,0 +1,25 @@
+# HarmonyOS / DevEco Studio build outputs & caches
+.hvigor/
+build/
+entry/build/
+oh_modules/
+entry/oh_modules/
+.preview/
+.idea/
+local.properties
+hvigorw
+hvigorw.bat
+
+# Signing materials & compiled packages (never commit personal certs/profiles)
+*.hap
+*.hsp
+*.app
+*.p12
+*.cer
+*.p7b
+*.csr
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

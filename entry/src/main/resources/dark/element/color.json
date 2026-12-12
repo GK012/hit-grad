@@ -1,0 +1,21 @@
+{
+  "color": [
+    { "name": "start_window_background", "value": "#0E131B" },
+    { "name": "grad_bg", "value": "#0E131B" },
+    { "name": "grad_surface", "value": "#171E29" },
+    { "name": "grad_surface_alt", "value": "#202A3A" },
+    { "name": "grad_primary", "value": "#4C95F7" },
+    { "name": "grad_primary_soft", "value": "#1A2B45" },
+    { "name": "grad_accent", "value": "#2DD4BF" },
+    { "name": "grad_text", "value": "#F1F5F9" },
+    { "name": "grad_text_secondary", "value": "#A4B1C4" },
+    { "name": "grad_text_muted", "value": "#6B788D" },
+    { "name": "grad_divider", "value": "#263041" },
+    { "name": "grad_success", "value": "#34D399" },
+    { "name": "grad_success_bg", "value": "#12322B" },
+    { "name": "grad_warning", "value": "#FBBF24" },
+    { "name": "grad_warning_bg", "value": "#362A12" },
+    { "name": "grad_danger", "value": "#F87171" },
+    { "name": "grad_danger_bg", "value": "#3B181D" }
+  ]
+}

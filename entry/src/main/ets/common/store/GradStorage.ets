@@ -1,0 +1,383 @@
+/**
+ * GradStorage.ets — 本地持久化存储（Preferences + JSON），管理会话、课表、成绩缓存、考试与科研待办。
+ */
+import { preferences } from '@kit.ArkData';
+import { common } from '@kit.AbilityKit';
+import {
+  GradCourse,
+  GradExamItem,
+  GradGradeItem,
+  GradGradeResult,
+  GradSession,
+  GradTaskItem,
+  GradTimetable
+} from '../model/GradModels';
+import { DATA_REVISION_KEY } from '../theme/GradTheme';
+
+const STORE_NAME: string = 'hit_grad_store';
+const KEY_SESSION: string = 'grad_session_v1';
+const KEY_TIMETABLES: string = 'grad_timetables_v1';
+const KEY_ACTIVE_TT_ID: string = 'grad_active_tt_id_v1';
+const KEY_EXAMS: string = 'grad_exams_v1';
+const KEY_TASKS: string = 'grad_tasks_v1';
+const KEY_GRADES_CACHE: string = 'grad_grades_cache_v1';
+
+interface KvPair {
+  k: string;
+  v: string;
+}
+
+export class GradStorage {
+  private static instance: GradStorage | undefined = undefined;
+  private pref: preferences.Preferences | undefined = undefined;
+
+  static getInstance(): GradStorage {
+    if (GradStorage.instance === undefined) {
+      GradStorage.instance = new GradStorage();
+    }
+    return GradStorage.instance;
+  }
+
+  async init(context: common.Context): Promise<void> {
+    if (this.pref !== undefined) {
+      return;
+    }
+    try {
+      this.pref = await preferences.getPreferences(context, { name: STORE_NAME });
+    } catch (_) {
+      this.pref = undefined;
+    }
+  }
+
+  private bumpRevision(): void {
+    const rev: number = AppStorage.get<number>(DATA_REVISION_KEY) ?? 0;
+    AppStorage.setOrCreate(DATA_REVISION_KEY, rev + 1);
+  }
+
+  private async readString(key: string): Promise<string> {
+    if (this.pref === undefined) {
+      return '';
+    }
+    try {
+      const val: preferences.ValueType = await this.pref.get(key, '');
+      return val === undefined || val === null ? '' : String(val);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  private async writeString(key: string, value: string): Promise<void> {
+    if (this.pref === undefined) {
+      return;
+    }
+    try {
+      await this.pref.put(key, value);
+      await this.pref.flush();
+      this.bumpRevision();
+    } catch (_) {
+    }
+  }
+
+  // ==================== Session ====================
+
+  async loadSession(): Promise<GradSession | undefined> {
+    const raw: string = await this.readString(KEY_SESSION);
+    if (raw.length === 0) {
+      return undefined;
+    }
+    return GradStorage.decodeSession(raw);
+  }
+
+  async saveSession(session: GradSession): Promise<void> {
+    await this.writeString(KEY_SESSION, GradStorage.encodeSession(session));
+  }
+
+  async clearSession(): Promise<void> {
+    if (this.pref === undefined) {
+      return;
+    }
+    try {
+      await this.pref.delete(KEY_SESSION);
+      await this.pref.flush();
+      this.bumpRevision();
+    } catch (_) {
+    }
+  }
+
+  static encodeSession(session: GradSession): string {
+    const mapToPairs = (m: Map<string, string>): KvPair[] => {
+      const arr: KvPair[] = [];
+      m.forEach((v: string, k: string) => {
+        arr.push({ k: k, v: v });
+      });
+      return arr;
+    };
+    const obj: Record<string, Object> = {
+      'studentId': session.studentId,
+      'studentName': session.studentName,
+      'yjsglCookies': mapToPairs(session.yjsglCookies),
+      'gcourseCookies': mapToPairs(session.gcourseCookies),
+      'loginTimeMs': session.loginTimeMs,
+      'gcourseSyncedAtMs': session.gcourseSyncedAtMs,
+      'expired': session.expired,
+      'expiredReason': session.expiredReason
+    };
+    return JSON.stringify(obj);
+  }
+
+  static decodeSession(raw: string): GradSession | undefined {
+    try {
+      const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const s: GradSession = new GradSession();
+      s.studentId = String(obj['studentId'] ?? '');
+      s.studentName = String(obj['studentName'] ?? '');
+      s.yjsglCookies = GradStorage.pairsToMap(obj['yjsglCookies']);
+      s.gcourseCookies = GradStorage.pairsToMap(obj['gcourseCookies']);
+      s.loginTimeMs = Number(obj['loginTimeMs'] ?? 0);
+      s.gcourseSyncedAtMs = Number(obj['gcourseSyncedAtMs'] ?? 0);
+      s.expired = obj['expired'] === true;
+      s.expiredReason = String(obj['expiredReason'] ?? '');
+      return s;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  private static pairsToMap(raw: Object | undefined): Map<string, string> {
+    const out: Map<string, string> = new Map<string, string>();
+    if (raw === undefined || raw === null || !Array.isArray(raw)) {
+      return out;
+    }
+    const arr: Object[] = raw as Object[];
+    for (let i: number = 0; i < arr.length; i++) {
+      const item: Record<string, Object> = arr[i] as Record<string, Object>;
+      if (item !== undefined && item !== null) {
+        const k: string = String(item['k'] ?? '');
+        const v: string = String(item['v'] ?? '');
+        if (k.length > 0 && v.length > 0) {
+          out.set(k, v);
+        }
+      }
+    }
+    return out;
+  }
+
+  // ==================== Timetables ====================
+
+  async loadTimetables(): Promise<GradTimetable[]> {
+    const raw: string = await this.readString(KEY_TIMETABLES);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      const list: GradTimetable[] = [];
+      for (let i: number = 0; i < arr.length; i++) {
+        const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+        const tt: GradTimetable = new GradTimetable();
+        tt.id = String(rec['id'] ?? '');
+        tt.name = String(rec['name'] ?? '');
+        tt.termCode = String(rec['termCode'] ?? '');
+        tt.startTimeMs = Number(rec['startTimeMs'] ?? 0);
+        tt.totalWeeks = Number(rec['totalWeeks'] ?? 20);
+        tt.updatedAt = Number(rec['updatedAt'] ?? Date.now());
+        tt.courses = [];
+        const rawCourses: Object | undefined = rec['courses'];
+        if (Array.isArray(rawCourses)) {
+          const cArr: Object[] = rawCourses as Object[];
+          for (let j: number = 0; j < cArr.length; j++) {
+            const cRec: Record<string, Object> = cArr[j] as Record<string, Object>;
+            const c: GradCourse = new GradCourse();
+            c.id = String(cRec['id'] ?? '');
+            c.name = String(cRec['name'] ?? '');
+            c.teacher = String(cRec['teacher'] ?? '');
+            c.classroom = String(cRec['classroom'] ?? '');
+            c.courseProperty = String(cRec['courseProperty'] ?? '');
+            c.dayOfWeek = Number(cRec['dayOfWeek'] ?? 1);
+            c.beginSection = Number(cRec['beginSection'] ?? 1);
+            c.sectionCount = Number(cRec['sectionCount'] ?? 2);
+            c.colorIndex = Number(cRec['colorIndex'] ?? 0);
+            c.manual = cRec['manual'] === true;
+            c.weeks = [];
+            const wArr: Object | undefined = cRec['weeks'];
+            if (Array.isArray(wArr)) {
+              for (let k: number = 0; k < (wArr as Object[]).length; k++) {
+                c.weeks.push(Number((wArr as Object[])[k]));
+              }
+            }
+            tt.courses.push(c);
+          }
+        }
+        list.push(tt);
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async saveTimetables(list: GradTimetable[]): Promise<void> {
+    await this.writeString(KEY_TIMETABLES, JSON.stringify(list));
+  }
+
+  async loadActiveTimetableId(): Promise<string> {
+    return this.readString(KEY_ACTIVE_TT_ID);
+  }
+
+  async saveActiveTimetableId(id: string): Promise<void> {
+    await this.writeString(KEY_ACTIVE_TT_ID, id);
+  }
+
+  async loadActiveTimetable(): Promise<GradTimetable | undefined> {
+    const list: GradTimetable[] = await this.loadTimetables();
+    if (list.length === 0) {
+      return undefined;
+    }
+    const activeId: string = await this.loadActiveTimetableId();
+    const found: GradTimetable | undefined = list.find((t: GradTimetable): boolean => t.id === activeId);
+    return found ?? list[0];
+  }
+
+  async upsertTimetable(tt: GradTimetable, setActive: boolean = true): Promise<void> {
+    const list: GradTimetable[] = await this.loadTimetables();
+    let replaced: boolean = false;
+    for (let i: number = 0; i < list.length; i++) {
+      if (list[i].id === tt.id || (tt.termCode.length > 0 && list[i].termCode === tt.termCode)) {
+        // 保留原有手动添加的课程
+        const manualCourses: GradCourse[] = list[i].courses.filter((c: GradCourse): boolean => c.manual);
+        if (!tt.courses.some((c: GradCourse): boolean => c.manual) && manualCourses.length > 0) {
+          for (let m: number = 0; m < manualCourses.length; m++) {
+            tt.courses.push(manualCourses[m]);
+          }
+        }
+        tt.id = list[i].id;
+        list[i] = tt;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      list.unshift(tt);
+    }
+    await this.saveTimetables(list);
+    if (setActive) {
+      await this.saveActiveTimetableId(tt.id);
+    }
+  }
+
+  async deleteTimetable(id: string): Promise<void> {
+    const list: GradTimetable[] = (await this.loadTimetables()).filter((t: GradTimetable): boolean => t.id !== id);
+    await this.saveTimetables(list);
+    const activeId: string = await this.loadActiveTimetableId();
+    if (activeId === id) {
+      await this.saveActiveTimetableId(list.length > 0 ? list[0].id : '');
+    }
+  }
+
+  // ==================== Exams ====================
+
+  async loadExams(): Promise<GradExamItem[]> {
+    const raw: string = await this.readString(KEY_EXAMS);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      return arr.map((item: Object): GradExamItem => {
+        const rec: Record<string, Object> = item as Record<string, Object>;
+        const exam: GradExamItem = new GradExamItem();
+        exam.id = String(rec['id'] ?? '');
+        exam.courseName = String(rec['courseName'] ?? '');
+        exam.dateText = String(rec['dateText'] ?? '');
+        exam.timeText = String(rec['timeText'] ?? '');
+        exam.location = String(rec['location'] ?? '');
+        exam.seat = String(rec['seat'] ?? '');
+        exam.note = String(rec['note'] ?? '');
+        exam.timestampMs = Number(rec['timestampMs'] ?? 0);
+        return exam;
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async saveExams(exams: GradExamItem[]): Promise<void> {
+    await this.writeString(KEY_EXAMS, JSON.stringify(exams));
+  }
+
+  // ==================== Tasks ====================
+
+  async loadTasks(): Promise<GradTaskItem[]> {
+    const raw: string = await this.readString(KEY_TASKS);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      return arr.map((item: Object): GradTaskItem => {
+        const rec: Record<string, Object> = item as Record<string, Object>;
+        const task: GradTaskItem = new GradTaskItem();
+        task.id = String(rec['id'] ?? '');
+        task.title = String(rec['title'] ?? '');
+        task.category = String(rec['category'] ?? '科研');
+        task.dueText = String(rec['dueText'] ?? '');
+        task.note = String(rec['note'] ?? '');
+        task.completed = rec['completed'] === true;
+        task.createdAt = Number(rec['createdAt'] ?? Date.now());
+        return task;
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async saveTasks(tasks: GradTaskItem[]): Promise<void> {
+    await this.writeString(KEY_TASKS, JSON.stringify(tasks));
+  }
+
+  // ==================== Grades Cache ====================
+
+  async loadGradesCache(): Promise<GradGradeResult | undefined> {
+    const raw: string = await this.readString(KEY_GRADES_CACHE);
+    if (raw.length === 0) {
+      return undefined;
+    }
+    try {
+      const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const res: GradGradeResult = new GradGradeResult();
+      res.includesAllTerms = rec['includesAllTerms'] === true;
+      res.fetchedAt = Number(rec['fetchedAt'] ?? 0);
+      const rawItems: Object | undefined = rec['items'];
+      if (Array.isArray(rawItems)) {
+        res.items = (rawItems as Object[]).map((o: Object): GradGradeItem => {
+          const r: Record<string, Object> = o as Record<string, Object>;
+          const g: GradGradeItem = new GradGradeItem();
+          g.courseName = String(r['courseName'] ?? '');
+          g.courseCode = String(r['courseCode'] ?? '');
+          g.termName = String(r['termName'] ?? '');
+          g.credit = Number(r['credit'] ?? 0);
+          g.scoreText = String(r['scoreText'] ?? '');
+          g.numericScore = Number(r['numericScore'] ?? -1);
+          g.courseProperty = String(r['courseProperty'] ?? '');
+          return g;
+        });
+      }
+      return res;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  async saveGradesCache(result: GradGradeResult): Promise<void> {
+    await this.writeString(KEY_GRADES_CACHE, JSON.stringify(result));
+  }
+}

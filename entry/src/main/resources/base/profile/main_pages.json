@@ -1,0 +1,11 @@
+{
+  "src": [
+    "pages/Home",
+    "pages/GradLoginPage",
+    "pages/ImportTimetablePage",
+    "pages/GradePage",
+    "pages/ExamTaskPage",
+    "pages/NoticePortalPage",
+    "pages/WebBrowserPage"
+  ]
+}
