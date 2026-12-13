@@ -32,6 +32,8 @@ const { GradEasUrls } = load('feature/eas/GradEasConfig.ets');
 const { GradHttpClient } = load('feature/eas/GradHttpClient.ets');
 const { GradEasService, GradEasError, GradEasErrorKind } = load('feature/eas/GradEasService.ets');
 const { GradWebLoginMachine, GradLoginStage } = load('feature/eas/GradWebLoginMachine.ets');
+const { GradDemoData } = load('feature/demo/GradDemoData.ets');
+const { ComplianceConfig, ComplianceContent } = load('common/compliance/ComplianceContent.ets');
 
 test('RFC 6265 parseCookieHeader keeps first (most-specific-path) JSESSIONID without overwriting', () => {
   // Chromium / ArkWeb returns Path=/yjsgl JSESSIONID first, Path=/ JSESSIONID second
@@ -216,4 +218,33 @@ test('ICS export generates valid VCALENDAR events for graduate courses', () => {
   assert.ok(ics.includes('SUMMARY:非线性振动'));
   assert.ok(ics.includes('LOCATION:正心212'));
   assert.ok(ics.includes('END:VCALENDAR'));
+});
+
+test('Demo mode never makes network requests and returns valid synthetic graduate data', async () => {
+  let networkCalled = false;
+  rcp.createSession = () => {
+    networkCalled = true;
+    throw new Error('Demo mode must never hit network');
+  };
+  const demoSession = GradDemoData.createDemoSession();
+  assert.equal(demoSession.demoMode, true);
+  assert.equal(demoSession.isLoggedIn(), true);
+  assert.equal(demoSession.hasGcourseSession(), true);
+
+  const terms = await GradEasService.fetchTerms(demoSession);
+  assert.equal(terms.length, 1);
+  const courses = await GradEasService.fetchTimetable(demoSession, terms[0]);
+  assert.ok(courses.length >= 6);
+  const grades = await GradEasService.fetchGrades(demoSession, terms[0]);
+  assert.ok(grades.items.length >= 4);
+  const summary = GradEasService.computeGradeSummary(grades.items);
+  assert.ok(summary.weightedAvg > 80);
+  assert.equal(networkCalled, false);
+});
+
+test('Compliance content includes unofficial disclaimer, privacy sections, and bundle id', () => {
+  assert.equal(ComplianceConfig.BUNDLE_NAME, 'cn.hit.gradassistant');
+  assert.ok(ComplianceContent.CONSENT_SUMMARY.includes('非官方'));
+  assert.ok(ComplianceContent.PRIVACY_SECTIONS.length >= 5);
+  assert.ok(ComplianceContent.USER_AGREEMENT_SECTIONS.length >= 3);
 });

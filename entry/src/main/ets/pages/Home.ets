@@ -9,6 +9,8 @@
  */
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { webview } from '@kit.ArkWeb';
+import { ComplianceContent } from '../common/compliance/ComplianceContent';
 import {
   BellPeriod,
   defaultBenbuGradSchedule,
@@ -34,6 +36,7 @@ import {
 } from '../common/util/GradTimeUtils';
 import { GradEasUrls } from '../feature/eas/GradEasConfig';
 import { GradCalendarService, GradCalendarSyncResult } from '../feature/calendar/GradCalendarService';
+import { GradDemoData } from '../feature/demo/GradDemoData';
 
 const PERIOD_ROW_HEIGHT: number = 58;
 const TIME_COL_WIDTH: number = 42;
@@ -55,6 +58,8 @@ struct Home {
   @State exams: GradExamItem[] = [];
   @State nowMs: number = Date.now();
   @State calendarSyncing: boolean = false;
+  @State privacyLoaded: boolean = false;
+  @State privacyAccepted: boolean = false;
 
   // 课程详情弹窗
   @State selectedCourse: GradCourse | undefined = undefined;
@@ -74,11 +79,61 @@ struct Home {
   async aboutToAppear(): Promise<void> {
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
+    this.privacyAccepted = await GradStorage.getInstance().hasAcceptedPrivacy();
+    this.privacyLoaded = true;
     await this.reloadAll(true);
     this.clockTimer = setInterval(() => {
       this.nowMs = Date.now();
       this.todaySlots = GradTimeUtils.todaySlots(this.activeTimetable, this.nowMs);
     }, 30000);
+  }
+
+  private async acceptPrivacy(): Promise<void> {
+    await GradStorage.getInstance().setPrivacyAccepted(true);
+    this.privacyAccepted = true;
+  }
+
+  private async declinePrivacyAndExit(): Promise<void> {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      await ctx.terminateSelf();
+    } catch (_) {
+    }
+  }
+
+  private promptEnableDemoMode(): void {
+    this.getUIContext().showAlertDialog({
+      title: '启用本地示例数据体验',
+      message: '将在设备本地加载虚构的研究生示例课表、示例成绩、科研待办与考试数据，不连接学校服务器、不收集任何个人信息。随时可在“我的”中退出。',
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '立即体验',
+        action: () => {
+          void this.enableDemoMode();
+        }
+      }
+    });
+  }
+
+  private async enableDemoMode(): Promise<void> {
+    const store: GradStorage = GradStorage.getInstance();
+    const demoSession: GradSession = GradDemoData.createDemoSession();
+    const demoTimetable: GradTimetable = GradDemoData.createDemoTimetable();
+    const demoGrades = GradDemoData.createDemoGrades();
+    const demoTasks = GradDemoData.createDemoTasks();
+    const demoExams = GradDemoData.createDemoExams();
+    await store.saveSession(demoSession);
+    await store.upsertTimetable(demoTimetable, true);
+    await store.saveGradesCache(demoGrades);
+    if ((await store.loadTasks()).length === 0) {
+      await store.saveTasks(demoTasks);
+    }
+    if ((await store.loadExams()).length === 0) {
+      await store.saveExams(demoExams);
+    }
+    await this.reloadAll(true);
+    this.currentTab = 1;
+    this.getUIContext().getPromptAction().showToast({ message: '已载入本地示例数据，可完整体验全部功能' });
   }
 
   onPageShow(): void {
@@ -220,9 +275,16 @@ struct Home {
   }
 
   private async logout(): Promise<void> {
+    const wasDemo: boolean = this.session?.demoMode === true;
     await GradStorage.getInstance().clearSession();
+    if (!wasDemo) {
+      try {
+        await webview.WebCookieManager.clearAllCookies();
+      } catch (_) {
+      }
+    }
     await this.reloadAll(false);
-    this.getUIContext().getPromptAction().showToast({ message: '已退出当前研究生教务账号' });
+    this.getUIContext().getPromptAction().showToast({ message: wasDemo ? '已退出本地示例模式' : '已退出当前研究生教务账号' });
   }
 
   private coursesInWeek(dayOfWeek: number): GradCourse[] {
@@ -271,6 +333,11 @@ struct Home {
       // 手动添加课程浮层
       if (this.showAddCourse) {
         this.addCourseOverlay();
+      }
+
+      // 首次启动隐私政策同意弹窗（合规必检：未同意前阻断所有操作）
+      if (this.privacyLoaded && !this.privacyAccepted) {
+        this.privacyConsentOverlay();
       }
     }
     .width('100%')
@@ -873,23 +940,33 @@ struct Home {
             // 双子系统状态标签
             if (this.session !== undefined && this.session.isLoggedIn()) {
               Row({ space: 8 }) {
-                Text('研究生系统 (yjsgl): 已连接')
-                  .fontSize(11)
-                  .fontColor(GradTheme.SUCCESS)
-                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                  .borderRadius(8)
-                  .backgroundColor(GradTheme.SUCCESS_BG);
-                Text(this.session.hasGcourseSession() ? '课程系统 (gcourse): 已打通' : '课程系统: 导入时自动桥接')
-                  .fontSize(11)
-                  .fontColor(this.session.hasGcourseSession() ? GradTheme.SUCCESS : GradTheme.WARNING)
-                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                  .borderRadius(8)
-                  .backgroundColor(this.session.hasGcourseSession() ? GradTheme.SUCCESS_BG : GradTheme.WARNING_BG);
+                if (this.session.demoMode) {
+                  Text('本地示例体验模式（离线合成数据）')
+                    .fontSize(11)
+                    .fontColor(GradTheme.PRIMARY)
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .borderRadius(8)
+                    .backgroundColor(GradTheme.PRIMARY_SOFT);
+                } else {
+                  Text('研究生系统 (yjsgl): 已连接')
+                    .fontSize(11)
+                    .fontColor(GradTheme.SUCCESS)
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .borderRadius(8)
+                    .backgroundColor(GradTheme.SUCCESS_BG);
+                  Text(this.session.hasGcourseSession() ? '课程系统 (gcourse): 已打通' : '课程系统: 导入时自动桥接')
+                    .fontSize(11)
+                    .fontColor(this.session.hasGcourseSession() ? GradTheme.SUCCESS : GradTheme.WARNING)
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .borderRadius(8)
+                    .backgroundColor(this.session.hasGcourseSession() ? GradTheme.SUCCESS_BG : GradTheme.WARNING_BG);
+                }
               }
               .width('100%');
             }
 
-            Button(this.session !== undefined && this.session.isLoggedIn() ? '重新登录 / 刷新会话' : '登录本部研究生教务系统')
+            Button(this.session !== undefined && this.session.isLoggedIn() && !this.session.demoMode ?
+              '重新登录 / 刷新会话' : '登录本部研究生教务系统')
               .width('100%')
               .height(42)
               .fontSize(14)
@@ -898,6 +975,17 @@ struct Home {
               .backgroundColor(GradTheme.PRIMARY)
               .borderRadius(12)
               .onClick(() => this.openPage('pages/GradLoginPage'));
+
+            if (this.session === undefined || !this.session.isLoggedIn()) {
+              Button('无学号？使用本地示例数据体验')
+                .width('100%')
+                .height(38)
+                .fontSize(13)
+                .fontColor(GradTheme.PRIMARY)
+                .backgroundColor(GradTheme.PRIMARY_SOFT)
+                .borderRadius(10)
+                .onClick(() => this.promptEnableDemoMode());
+            }
           }
           .width('100%')
           .padding(16)
@@ -1107,39 +1195,36 @@ struct Home {
           }
           .width('100%');
 
-          // 账号与诊断信息
+          // 合规与关于
           Column({ space: 8 }) {
-            Text('关于工大研助手')
+            Text('合规与关于')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(GradTheme.TEXT_SECONDARY)
               .width('100%')
               .padding({ left: 4 });
-            Column({ space: 6 }) {
-              Text('专为哈尔滨工业大学（本部）研究生定制')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(GradTheme.TEXT);
-              Text('已针对本部研究生双系统（yjsgl + gcourse）VPN 跨主机桥接与 RFC 6265 路径 Cookie 遮蔽问题进行专项修复，内置网页直采兜底通道。')
-                .fontSize(12)
-                .fontColor(GradTheme.TEXT_SECONDARY);
-              if (this.session !== undefined && this.session.isLoggedIn()) {
-                Button('退出当前教务登录')
-                  .width('100%')
-                  .height(38)
-                  .margin({ top: 8 })
-                  .fontSize(13)
-                  .fontColor(GradTheme.DANGER)
-                  .backgroundColor(GradTheme.DANGER_BG)
-                  .borderRadius(10)
-                  .onClick(() => { void this.logout(); });
-              }
+            Column() {
+              this.actionRow('隐私政策与用户协议', '查看数据保护说明、撤回同意与清除数据', () => {
+                this.openPage('pages/PrivacyPolicyPage', { 'tab': 'privacy' });
+              }, false);
+              this.actionRow('关于工大研助手', '非官方声明、版本号、联系开发者与备案信息', () => {
+                this.openPage('pages/AboutPage');
+              }, true);
             }
             .width('100%')
-            .padding(14)
             .backgroundColor(GradTheme.SURFACE)
-            .borderRadius(14)
-            .alignItems(HorizontalAlign.Start);
+            .borderRadius(14);
+
+            if (this.session !== undefined && this.session.isLoggedIn()) {
+              Button(this.session.demoMode ? '退出本地示例模式' : '退出当前教务登录')
+                .width('100%')
+                .height(42)
+                .fontSize(14)
+                .fontColor(GradTheme.DANGER)
+                .backgroundColor(GradTheme.DANGER_BG)
+                .borderRadius(12)
+                .onClick(() => { void this.logout(); });
+            }
           }
           .width('100%');
 
@@ -1335,6 +1420,79 @@ struct Home {
         .width('100%');
       }
       .width('88%')
+      .padding(20)
+      .backgroundColor(GradTheme.SURFACE)
+      .borderRadius(18)
+      .alignItems(HorizontalAlign.Start);
+    }
+    .width('100%')
+    .height('100%');
+  }
+
+  // ==================== 首次启动隐私政策同意弹窗 ====================
+
+  @Builder
+  private privacyConsentOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#88000000');
+
+      Column({ space: 12 }) {
+        Text('隐私保护与用户协议提示')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(GradTheme.TEXT);
+
+        Scroll() {
+          Text(ComplianceContent.CONSENT_SUMMARY)
+            .fontSize(13)
+            .lineHeight(21)
+            .fontColor(GradTheme.TEXT_SECONDARY)
+            .width('100%');
+        }
+        .constraintSize({ maxHeight: 240 })
+        .scrollBar(BarState.Off);
+
+        Row({ space: 12 }) {
+          Text('阅读《隐私政策》')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(GradTheme.PRIMARY)
+            .onClick(() => this.openPage('pages/PrivacyPolicyPage', { 'tab': 'privacy' }));
+          Text('阅读《用户协议》')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(GradTheme.PRIMARY)
+            .onClick(() => this.openPage('pages/PrivacyPolicyPage', { 'tab': 'agreement' }));
+        }
+        .width('100%');
+
+        Button('同意并继续')
+          .width('100%')
+          .height(44)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(GradTheme.PRIMARY)
+          .borderRadius(12)
+          .onClick(() => {
+            void this.acceptPrivacy();
+          });
+
+        Button('不同意并退出')
+          .width('100%')
+          .height(38)
+          .fontSize(13)
+          .fontColor(GradTheme.TEXT_SECONDARY)
+          .backgroundColor(GradTheme.SURFACE_ALT)
+          .borderRadius(10)
+          .onClick(() => {
+            void this.declinePrivacyAndExit();
+          });
+      }
+      .width('86%')
       .padding(20)
       .backgroundColor(GradTheme.SURFACE)
       .borderRadius(18)

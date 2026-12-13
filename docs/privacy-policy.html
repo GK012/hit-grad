@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工大研助手 · 隐私政策与用户协议</title>
+  <style>
+    :root {
+      --bg: #f4f6fa;
+      --card: #ffffff;
+      --primary: #0a4da2;
+      --text: #111827;
+      --secondary: #4b5563;
+      --muted: #6b7280;
+      --border: #e5eaf2;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0e131b;
+        --card: #171e29;
+        --primary: #4c95f7;
+        --text: #f1f5f9;
+        --secondary: #cbd5e1;
+        --muted: #94a3b8;
+        --border: #263041;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.75;
+    }
+    .container { max-width: 780px; margin: 0 auto; }
+    .header {
+      background: var(--primary);
+      color: #fff;
+      padding: 28px 24px;
+      border-radius: 16px;
+      margin-bottom: 20px;
+    }
+    .header h1 { margin: 0 0 8px; font-size: 24px; }
+    .header p { margin: 0; font-size: 13px; opacity: 0.9; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+    }
+    h2 { margin: 0 0 10px; font-size: 17px; color: var(--primary); }
+    h3 { margin: 16px 0 8px; font-size: 15px; }
+    p, li { color: var(--secondary); font-size: 14px; margin: 6px 0; }
+    ul { padding-left: 20px; }
+    .meta { font-size: 12px; color: var(--muted); text-align: center; margin-top: 24px; }
+    a { color: var(--primary); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>工大研助手（HIT Grad）隐私政策与用户协议</h1>
+      <p>应用包名：cn.hit.gradassistant · 更新与生效日期：2026-12-13 · 开发者：个人开发者（GK012）</p>
+    </div>
+
+    <div class="card">
+      <h2>隐私政策</h2>
+
+      <h3>一、引言与非官方声明</h3>
+      <p>「工大研助手」（以下简称“本应用”）是由个人开发者维护的 HarmonyOS NEXT 校园课表与学习效率工具，专门面向哈尔滨工业大学（本部）研究生。本应用并非哈尔滨工业大学官方发布的应用，与学校及教务部门不存在隶属或授权关系。</p>
+
+      <h3>二、我们如何收集与使用信息</h3>
+      <p>本应用遵循“最小必要、本地优先”原则，不向任何开发者自建服务器上传您的个人数据：</p>
+      <ul>
+        <li><strong>教务认证会话</strong>：当您主动在应用内网页完成哈尔滨工业大学统一身份认证时，本应用仅在设备本地保存学校系统签发的 Cookie 与基本学号/姓名展示信息，用于后续直接向学校教务系统查询您本人的课表与已公布成绩。本应用不会读取、记录或上传您的统一认证密码。</li>
+        <li><strong>本地学习数据</strong>：您导入或手动创建的课表、科研待办、考试安排及离线成绩缓存均保存在设备本地 Preferences 存储中，仅归您本人掌控。</li>
+        <li><strong>演示体验模式</strong>：若您选择“本地演示数据体验”，全部数据均由本地合成，不产生任何网络请求，也不收集任何个人信息。</li>
+      </ul>
+
+      <h3>三、系统权限调用说明</h3>
+      <ul>
+        <li><strong>网络访问（ohos.permission.INTERNET / GET_NETWORK_INFO）</strong>：仅在您主动触发教务登录、课表导入、成绩刷新或校内通知浏览时，用于直接访问学校官方站点。</li>
+        <li><strong>系统日历读写（ohos.permission.READ_CALENDAR / WRITE_CALENDAR）</strong>：非默认开启，仅在您主动点击“同步当前课表到手机系统日历”并授权后调用，用于写入课程日程并避免重复创建。拒绝该权限不影响课表查看等核心功能。</li>
+      </ul>
+
+      <h3>四、第三方 SDK 与数据共享</h3>
+      <p>本应用不集成任何第三方统计、广告、推送或商业分析 SDK，不会向任何第三方出售、共享或披露您的个人信息。</p>
+
+      <h3>五、您的权利（查询、删除与撤回同意）</h3>
+      <ul>
+        <li>在「我的」页面退出当前教务登录并清除本地会话与浏览器 Cookie；</li>
+        <li>在「我的 → 隐私政策与用户协议」点击「清除全部本地数据并撤回同意」，一键删除本应用在设备本地保存的全部课表、待办、考试、成绩缓存与会话记录并退出应用；</li>
+        <li>卸载本应用将由 HarmonyOS 系统彻底清除全部本地沙箱数据。</li>
+      </ul>
+
+      <h3>六、联系开发者</h3>
+      <p>如您对本隐私政策或数据安全有任何疑问、建议或投诉，请通过开发者邮箱联系：<code>272921321+GK012@users.noreply.github.com</code>，或访问项目主页：<a href="https://github.com/GK012/hit-grad" target="_blank" rel="noopener">https://github.com/GK012/hit-grad</a>。我们将在收到反馈后 15 个工作日内回复处理。</p>
+    </div>
+
+    <div class="card">
+      <h2>用户协议</h2>
+
+      <h3>一、服务内容与使用范围</h3>
+      <p>本应用为用户提供研究生课表展示、教务课表/成绩辅助同步、科研待办与考试管理、系统日历导出及校园常用网站快捷浏览功能。</p>
+
+      <h3>二、数据准确性声明</h3>
+      <p>课表、成绩及校内通知均来源于哈尔滨工业大学相关公开或授权网页。如因学校系统调整、网络波动或临时调停课导致展示差异，请务必以学校官方教务系统与学院正式通知为准。</p>
+
+      <h3>三、合规使用义务</h3>
+      <p>请您妥善保管个人校园账号与设备安全，仅使用本应用查询和管理您本人合法授权的个人学业数据，不得利用本应用进行高频抓取或其他干扰学校信息系统正常运行的行为。</p>
+    </div>
+
+    <p class="meta">工大研助手（HIT Grad） · 非官方开源个人项目</p>
+  </div>
+</body>
+</html>

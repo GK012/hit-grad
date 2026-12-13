@@ -16,6 +16,7 @@ import {
 } from '../../common/model/GradModels';
 import { GradEasUrls } from './GradEasConfig';
 import { GradHttpClient, GradHttpMethod, GradHttpResponse } from './GradHttpClient';
+import { GradDemoData } from '../demo/GradDemoData';
 
 const DAYS: string[] = ['MON', 'TUES', 'WED', 'THUR', 'FRI', 'SAT', 'SUN'];
 const SEASONS: string[] = ['秋', '春', '夏', '冬'];
@@ -98,6 +99,9 @@ export class GradEasService {
    * 获取本部研究生可选学期列表。
    */
   static async fetchTerms(session: GradSession): Promise<GradTerm[]> {
+    if (session.demoMode) {
+      return GradDemoData.createDemoTerms();
+    }
     const headers: Map<string, string> = GradEasService.yjsglHeaders(true, session.yjsglCookies);
     const resp: GradHttpResponse = await GradHttpClient.request(
       GradEasUrls.YJSGL_BASE + GradEasUrls.YJSGL_SEMESTER_PATH,
@@ -154,6 +158,9 @@ export class GradEasService {
    * 获取指定学期的本部研究生个人课表。
    */
   static async fetchTimetable(session: GradSession, term: GradTerm): Promise<GradCourse[]> {
+    if (session.demoMode) {
+      return GradDemoData.createDemoCourses();
+    }
     const xh: string = await GradEasService.ensureStudentId(session);
     const path: string = (term.isCurrent ? GradEasUrls.GCOURSE_TIMETABLE_CURRENT : GradEasUrls.GCOURSE_TIMETABLE_HISTORY) +
       '?xh=' + encodeURIComponent(xh) +
@@ -199,6 +206,9 @@ export class GradEasService {
    * 获取本部研究生已公布成绩。
    */
   static async fetchGrades(session: GradSession, term?: GradTerm): Promise<GradGradeResult> {
+    if (session.demoMode) {
+      return GradDemoData.createDemoGrades();
+    }
     const xh: string = await GradEasService.ensureStudentId(session);
     const query: string = '?xh=' + encodeURIComponent(xh);
     let html: string = '';

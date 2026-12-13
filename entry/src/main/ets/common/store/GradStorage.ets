@@ -21,6 +21,7 @@ const KEY_ACTIVE_TT_ID: string = 'grad_active_tt_id_v1';
 const KEY_EXAMS: string = 'grad_exams_v1';
 const KEY_TASKS: string = 'grad_tasks_v1';
 const KEY_GRADES_CACHE: string = 'grad_grades_cache_v1';
+const KEY_PRIVACY_ACCEPTED: string = 'grad_privacy_accepted_v1';
 
 interface KvPair {
   k: string;
@@ -78,6 +79,30 @@ export class GradStorage {
     }
   }
 
+  // ==================== Privacy Consent & Wipe ====================
+
+  async hasAcceptedPrivacy(): Promise<boolean> {
+    const raw: string = await this.readString(KEY_PRIVACY_ACCEPTED);
+    return raw === '1';
+  }
+
+  async setPrivacyAccepted(accepted: boolean): Promise<void> {
+    await this.writeString(KEY_PRIVACY_ACCEPTED, accepted ? '1' : '0');
+  }
+
+  /** 一键清空本应用全部本地数据并撤回隐私同意（应用市场合规必需） */
+  async clearAllLocalData(): Promise<void> {
+    if (this.pref === undefined) {
+      return;
+    }
+    try {
+      await this.pref.clear();
+      await this.pref.flush();
+      this.bumpRevision();
+    } catch (_) {
+    }
+  }
+
   // ==================== Session ====================
 
   async loadSession(): Promise<GradSession | undefined> {
@@ -113,6 +138,7 @@ export class GradStorage {
       return arr;
     };
     const obj: Record<string, Object> = {
+      'demoMode': session.demoMode,
       'studentId': session.studentId,
       'studentName': session.studentName,
       'yjsglCookies': mapToPairs(session.yjsglCookies),
@@ -129,6 +155,7 @@ export class GradStorage {
     try {
       const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
       const s: GradSession = new GradSession();
+      s.demoMode = obj['demoMode'] === true;
       s.studentId = String(obj['studentId'] ?? '');
       s.studentName = String(obj['studentName'] ?? '');
       s.yjsglCookies = GradStorage.pairsToMap(obj['yjsglCookies']);

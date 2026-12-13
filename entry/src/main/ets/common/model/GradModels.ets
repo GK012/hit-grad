@@ -169,6 +169,8 @@ export class GradTaskItem {
  * 两者独立存储，避免跨主机桥接时被 VPN 网关要求重新验证而误判整套会话过期。
  */
 export class GradSession {
+  /** 纯本地演示体验标记：开启时绝不向学校服务器发送任何网络请求 */
+  demoMode: boolean = false;
   studentId: string = '';
   studentName: string = '';
   yjsglCookies: Map<string, string> = new Map<string, string>();
@@ -179,10 +181,13 @@ export class GradSession {
   expiredReason: string = '';
 
   isLoggedIn(): boolean {
-    return this.yjsglCookies.size > 0;
+    return this.demoMode || this.yjsglCookies.size > 0;
   }
 
   hasGcourseSession(): boolean {
+    if (this.demoMode) {
+      return true;
+    }
     const js: string = this.gcourseCookies.get('JSESSIONID') ?? '';
     return js.trim().length > 0;
   }

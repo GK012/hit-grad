@@ -6,6 +6,8 @@
     "pages/GradePage",
     "pages/ExamTaskPage",
     "pages/NoticePortalPage",
-    "pages/WebBrowserPage"
+    "pages/WebBrowserPage",
+    "pages/PrivacyPolicyPage",
+    "pages/AboutPage"
   ]
 }
