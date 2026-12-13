@@ -38,9 +38,25 @@ struct GradePage {
   private webAttempt: number = 0;
   private webTimeout: number = -1;
   private webProbe: number = -1;
+  private hasAppeared: boolean = false;
 
   aboutToDisappear(): void {
     this.closeWebBridge();
+  }
+
+  onPageShow(): void {
+    if (this.hasAppeared && !this.loading && !this.webBridgeActive) {
+      void this.reloadAfterReturn();
+    }
+  }
+
+  private async reloadAfterReturn(): Promise<void> {
+    const fresh: GradSession | undefined = await GradStorage.getInstance().loadSession();
+    const prevLogin: number = this.session?.loginTimeMs ?? 0;
+    this.session = fresh;
+    if (fresh !== undefined && fresh.isLoggedIn() && (fresh.loginTimeMs !== prevLogin || this.needRelogin)) {
+      void this.refreshGrades();
+    }
   }
 
   private closeWebBridge(message: string = ''): void {
@@ -58,6 +74,7 @@ struct GradePage {
 
   async aboutToAppear(): Promise<void> {
     this.configureWebCookies();
+    this.hasAppeared = true;
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     this.session = await GradStorage.getInstance().loadSession();
@@ -217,6 +234,11 @@ struct GradePage {
     }
     if (!GradEasUrls.isBenbuGradHost(url)) {
       this.webHint = '正在完成校内 VPN 跳转，若出现登录页请完成认证…';
+      return;
+    }
+    if (path.includes('/to-welcome')) {
+      this.needRelogin = true;
+      this.webHint = '课程系统返回“未参与研究生教学工作（/to-welcome）”，说明当前会话已失效或系统凌晨维护：请返回点击“重新登录教务”';
       return;
     }
     this.webHint = '已进入研究生系统，正在提取成绩表…';

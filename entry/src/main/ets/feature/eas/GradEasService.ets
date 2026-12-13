@@ -118,27 +118,38 @@ export class GradEasService {
     if (portalTerms.length > 1 && portalTerms.some((t: GradTerm): boolean => t.isCurrent)) {
       return portalTerms;
     }
-    // 若门户只返回当前学期或未返回全量学期，尝试从 gcourse 课表页补全 <select name="xnxq">
+
+    // 若门户未返回任何学期，先快速核验 yjsgl 会话是否其实已经过期，避免误报“未获取到学期列表”
+    if (portalTerms.length === 0) {
+      const profileCheck: GradProfileInfo = await GradEasService.verifyYjsglProfile(session.yjsglCookies, 10000);
+      if (!profileCheck.valid) {
+        throw new GradEasError(GradEasErrorKind.YJSGL_EXPIRED, '研究生系统登录已过期，请重新登录');
+      }
+    }
+
+    // 优先尝试温热的 gcourse 会话直接读取课表页 <select name="xnxq">
+    if (session.hasGcourseSession()) {
+      try {
+        const directPage: GradHttpResponse = await GradEasService.requestGcourse(
+          GradEasUrls.GCOURSE_TIMETABLE_REFERER, session.gcourseCookies, false, ''
+        );
+        if (directPage.statusCode === 200 && !GradHttpClient.isVpnVerifyBounce(directPage) &&
+          !GradHttpClient.isCasAuthExpired(directPage) && !GradHttpClient.isGcourseNoAuthPage(directPage)) {
+          const directTerms: GradTerm[] = GradEasService.parseTermsFromSelect(directPage.body, 'xnxq');
+          if (directTerms.length > 0) {
+            return GradEasService.mergePortalAndHtmlTerms(portalTerms, directTerms);
+          }
+        }
+      } catch (_) {
+      }
+    }
+
+    // 若门户只返回当前学期或未返回全量学期，尝试从 yjsgl -> gcourse 课表页补全 <select name="xnxq">
     try {
       const html: string = await GradEasService.openGcourseEntry(session, GradEasUrls.YJSGL_TIMETABLE_ENTRY);
       const htmlTerms: GradTerm[] = GradEasService.parseTermsFromSelect(html, 'xnxq');
       if (htmlTerms.length > 0) {
-        const officialCurrent: GradTerm | undefined = portalTerms.find((t: GradTerm): boolean => t.isCurrent);
-        for (let i: number = 0; i < htmlTerms.length; i++) {
-          if (officialCurrent !== undefined) {
-            htmlTerms[i].isCurrent = htmlTerms[i].getCode() === officialCurrent.getCode();
-          }
-        }
-        for (let i: number = 0; i < portalTerms.length; i++) {
-          const pt: GradTerm = portalTerms[i];
-          if (!htmlTerms.some((ht: GradTerm): boolean => ht.getCode() === pt.getCode())) {
-            htmlTerms.push(pt);
-          }
-        }
-        if (htmlTerms.length === 1) {
-          htmlTerms[0].isCurrent = true;
-        }
-        return htmlTerms;
+        return GradEasService.mergePortalAndHtmlTerms(portalTerms, htmlTerms);
       }
     } catch (e) {
       if (portalTerms.length > 0) {
@@ -151,7 +162,27 @@ export class GradEasService {
     if (portalTerms.length > 0) {
       return portalTerms;
     }
-    throw new GradEasError(GradEasErrorKind.PARSE, '未获取到本部研究生学期列表');
+    throw new GradEasError(GradEasErrorKind.GCOURSE_BRIDGE_NEEDED,
+      '未自动获取到学期列表（可能为教务会话刷新或系统维护），请尝试网页通道或重新登录');
+  }
+
+  private static mergePortalAndHtmlTerms(portalTerms: GradTerm[], htmlTerms: GradTerm[]): GradTerm[] {
+    const officialCurrent: GradTerm | undefined = portalTerms.find((t: GradTerm): boolean => t.isCurrent);
+    for (let i: number = 0; i < htmlTerms.length; i++) {
+      if (officialCurrent !== undefined) {
+        htmlTerms[i].isCurrent = htmlTerms[i].getCode() === officialCurrent.getCode();
+      }
+    }
+    for (let i: number = 0; i < portalTerms.length; i++) {
+      const pt: GradTerm = portalTerms[i];
+      if (!htmlTerms.some((ht: GradTerm): boolean => ht.getCode() === pt.getCode())) {
+        htmlTerms.push(pt);
+      }
+    }
+    if (htmlTerms.length === 1) {
+      htmlTerms[0].isCurrent = true;
+    }
+    return htmlTerms;
   }
 
   /**
@@ -308,6 +339,10 @@ export class GradEasService {
         }
         if (GradHttpClient.isCasAuthExpired(resp)) {
           throw new GradEasError(GradEasErrorKind.GCOURSE_BRIDGE_NEEDED, '课程系统票据已过期，需通过网页桥接刷新');
+        }
+        if (GradHttpClient.isGcourseNoAuthPage(resp)) {
+          throw new GradEasError(GradEasErrorKind.YJSGL_EXPIRED,
+            '课程系统返回未登录/无教学身份页（/to-welcome），请重新登录教务（若重登后仍提示则可能为教务系统夜间维护）');
         }
       }
 

@@ -194,6 +194,26 @@ export class GradHttpClient {
   }
 
   /**
+   * 判断响应是否属于 gcourse 未认证欢迎页（/to-welcome，提示“SORRY 您当前没有参与研究生教学工作”）。
+   * 当 yjsgl 会话过期、跨站票据失效或未通过 yjsgl 正常桥接进入 gcourse 时会出现该页面。
+   */
+  static isGcourseNoAuthPage(resp: GradHttpResponse): boolean {
+    if (resp.statusCode >= 300 && resp.statusCode < 400) {
+      const loc: string = resp.location.trim().toLowerCase();
+      if (loc.includes('/to-welcome')) {
+        return true;
+      }
+    }
+    if (resp.statusCode === 200) {
+      const body: string = resp.body;
+      if (body.includes('没有参与研究生教学工作') || body.includes('/to-welcome')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * 判断响应是否属于真正的 CAS / 教务会话失效。
    */
   static isCasAuthExpired(resp: GradHttpResponse): boolean {
@@ -202,7 +222,10 @@ export class GradHttpClient {
     }
     if (resp.statusCode >= 300 && resp.statusCode < 400) {
       const loc: string = resp.location.trim();
-      if (/^https?:\/\/ids\.hit\.edu\.cn\/authserver\/login(?:[/?#;]|$)/i.test(loc)) {
+      if (/^https?:\/\/(?:ids\.hit\.edu\.cn|ids-hit-edu-cn\.vpn\.hit\.edu\.cn(?::\d+)?)\/authserver\/login(?:[/?#;]|$)/i.test(loc)) {
+        return true;
+      }
+      if (/^https?:\/\/(?:ivpn|vpn)\.hit\.edu\.cn(?::\d+)?\/.*(?:login|auth)/i.test(loc)) {
         return true;
       }
       let path: string = loc;
@@ -211,7 +234,7 @@ export class GradHttpClient {
       } else if (loc.startsWith(GradEasUrls.GCOURSE_BASE + '/')) {
         path = loc.substring(GradEasUrls.GCOURSE_BASE.length);
       }
-      if (/^\/(?:yjsgl\/)?(?:common\/(?:login|casLogin)|authserver\/login)(?:[/?#;]|$)/i.test(path)) {
+      if (/^\/(?:yjsgl\/)?(?:common\/(?:login|casLogin)|xs\/login|authserver\/login)(?:[/?#;]|$)/i.test(path)) {
         return true;
       }
     }
@@ -221,11 +244,11 @@ export class GradHttpClient {
         try {
           const obj: Record<string, Object> = JSON.parse(body) as Record<string, Object>;
           const code: string = String(obj['code'] ?? obj['status'] ?? '');
-          const msg: string = String(obj['msg'] ?? obj['message'] ?? '');
+          const msg: string = String(obj['msg'] ?? obj['message'] ?? obj['errorMsg'] ?? '');
           if (code === '401' || /^(?:UNAUTHORIZED|LOGIN_EXPIRED|NOT_LOGIN)$/i.test(code)) {
             return true;
           }
-          if (/未登[录陆]|请(?:先|重新)登[录陆]|会话(?:已)?(?:失效|过期|超时)/i.test(msg)) {
+          if (/未登[录陆]|请(?:先|重新)登[录陆]|会话(?:已)?(?:失效|过期|超时)|身份(?:已)?失效/i.test(msg)) {
             return true;
           }
         } catch (_) {

@@ -286,3 +286,46 @@ test('parseGradesHtml tolerates short rows, script tags, and detects explicit em
   assert.equal(GradEasService.hasExplicitEmptyGradeNotice('<div>暂无已公布成绩记录</div>'), true);
   assert.equal(GradEasService.hasExplicitEmptyGradeNotice('<table><tr><th>课程名称</th><th>成绩</th></tr></table>'), false);
 });
+
+test('isGcourseNoAuthPage and fetchTerms classify /to-welcome and stale yjsgl as YJSGL_EXPIRED instead of PARSE', async () => {
+  assert.equal(GradHttpClient.isGcourseNoAuthPage({
+    statusCode: 200,
+    body: '<html><body>SORRY 您当前没有参与研究生教学工作</body></html>',
+    location: '',
+    setCookies: ''
+  }), true);
+  assert.equal(GradHttpClient.isCasAuthExpired({
+    statusCode: 302,
+    body: '',
+    location: 'http://ids-hit-edu-cn.vpn.hit.edu.cn:1080/authserver/login?service=abc',
+    setCookies: ''
+  }), true);
+
+  rcp.Request = class {
+    constructor(url, method, headers, content) {
+      Object.assign(this, { url, method, headers, content });
+    }
+  };
+  rcp.createSession = () => ({
+    async fetch(req) {
+      if (req.url.includes('/yjsgl/common/getSemester')) {
+        return { statusCode: 200, headers: {}, toString: () => '{"isSuccess":false,"module":null}' };
+      }
+      if (req.url.includes('/yjsgl/common/getXsJbxx')) {
+        return { statusCode: 200, headers: {}, toString: () => '{"isSuccess":false,"module":null}' };
+      }
+      throw new Error('Unexpected URL: ' + req.url);
+    },
+    close() {}
+  });
+
+  const session = new GradSession();
+  session.studentId = '26S118112';
+  session.yjsglCookies.set('JSESSIONID', 'stale-yjsgl');
+  session.gcourseCookies.set('JSESSIONID', 'stale-gcourse');
+
+  await assert.rejects(
+    GradEasService.fetchTerms(session),
+    err => err instanceof GradEasError && err.kind === GradEasErrorKind.YJSGL_EXPIRED
+  );
+});

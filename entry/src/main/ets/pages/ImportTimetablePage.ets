@@ -46,9 +46,27 @@ struct ImportTimetablePage {
   private webCtrl: webview.WebviewController = new webview.WebviewController();
   private webFetchDone: boolean = false;
   private schedule: BellPeriod[] = defaultBenbuGradSchedule();
+  private hasAppeared: boolean = false;
 
   async aboutToAppear(): Promise<void> {
+    this.configureWebCookies();
+    this.hasAppeared = true;
     await this.loadSessionAndTerms();
+  }
+
+  onPageShow(): void {
+    if (this.hasAppeared && !this.loading && !this.importing && !this.webBridgeActive) {
+      void this.loadSessionAndTerms();
+    }
+  }
+
+  private configureWebCookies(): void {
+    try {
+      webview.WebCookieManager.putAcceptCookieEnabled(true);
+      webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+      webview.WebviewController.addIntelligentTrackingPreventionBypassingList(GradEasUrls.ITP_BYPASS_HOSTS);
+    } catch (_) {
+    }
   }
 
   private async loadSessionAndTerms(): Promise<void> {
@@ -76,15 +94,18 @@ struct ImportTimetablePage {
     } catch (e) {
       if (e instanceof GradEasError && e.kind === GradEasErrorKind.YJSGL_EXPIRED) {
         this.needRelogin = true;
-        this.errorMsg = '研究生系统登录已过期，请重新登录后再导入课表';
-      } else if (e instanceof GradEasError && e.kind === GradEasErrorKind.GCOURSE_BRIDGE_NEEDED) {
-        // 即使学期获取需要网页桥接，仍可构造默认当前学期并直接开启网页直采
+        this.terms = [];
+        this.errorMsg = e.message.length > 0 ? e.message : '研究生系统登录已过期，请重新登录后再导入课表';
+      } else {
+        // 绝不把用户卡死在无按钮红框：自动构造近几个常用学期，同时保留网页通道与重新登录入口
         this.terms = ImportTimetablePage.fallbackTerms();
         this.selectedTermIdx = 0;
         this.startTimeMs = GradTimeUtils.defaultTermStartMs(this.terms[0].getCode());
-        this.statusMsg = '已就绪：若直连受 VPN 限制，将自动启用网页通道同步课表';
-      } else {
-        this.errorMsg = e instanceof Error ? e.message : '学期加载失败，请检查网络';
+        if (e instanceof GradEasError && e.kind === GradEasErrorKind.GCOURSE_BRIDGE_NEEDED) {
+          this.statusMsg = '已启用默认学期：若直连受 VPN 限制，将自动通过网页通道同步课表';
+        } else {
+          this.errorMsg = (e instanceof Error ? e.message : '学期加载失败') + '（已提供默认学期，可直接重试、走网页通道或重新登录）';
+        }
       }
     } finally {
       this.loading = false;
@@ -95,22 +116,30 @@ struct ImportTimetablePage {
     const now: Date = new Date();
     const y: number = now.getFullYear();
     const m: number = now.getMonth() + 1;
-    const t: GradTerm = new GradTerm();
+    const list: GradTerm[] = [];
+    const makeTerm = (yearStart: number, code: string, isCurrent: boolean): GradTerm => {
+      const t: GradTerm = new GradTerm();
+      t.yearCode = yearStart.toString() + '-' + (yearStart + 1).toString();
+      t.termCode = code;
+      const season: string = code === '1' ? '秋' : (code === '2' ? '春' : '夏');
+      t.name = t.yearCode + '学年 ' + season + '季学期';
+      t.isCurrent = isCurrent;
+      return t;
+    };
     if (m >= 8) {
-      t.yearCode = y.toString() + '-' + (y + 1).toString();
-      t.termCode = '1';
-      t.name = t.yearCode + '学年 秋季学期';
+      list.push(makeTerm(y, '1', true));
+      list.push(makeTerm(y - 1, '2', false));
+      list.push(makeTerm(y - 1, '1', false));
     } else if (m >= 2) {
-      t.yearCode = (y - 1).toString() + '-' + y.toString();
-      t.termCode = '2';
-      t.name = t.yearCode + '学年 春季学期';
+      list.push(makeTerm(y - 1, '2', true));
+      list.push(makeTerm(y - 1, '1', false));
+      list.push(makeTerm(y, '1', false));
     } else {
-      t.yearCode = (y - 1).toString() + '-' + y.toString();
-      t.termCode = '1';
-      t.name = t.yearCode + '学年 秋季学期';
+      list.push(makeTerm(y - 1, '1', true));
+      list.push(makeTerm(y - 1, '2', false));
+      list.push(makeTerm(y - 2, '2', false));
     }
-    t.isCurrent = true;
-    return [t];
+    return list;
   }
 
   private selectedTerm(): GradTerm | undefined {
@@ -200,6 +229,11 @@ struct ImportTimetablePage {
       return;
     }
     if (host === GradEasUrls.hostOf(GradEasUrls.GCOURSE_BASE)) {
+      if (path.includes('/to-welcome')) {
+        this.webBridgeHint = '课程系统返回未登录/无权限页（/to-welcome）：请返回并点击“重新登录教务”；若刚重登仍如此，可能是学校系统正在维护';
+        this.needRelogin = true;
+        return;
+      }
       this.webBridgeHint = '已进入研究生课程系统，正在直接读取个人课表…';
       await this.extractTimetableFromWebView();
     }
@@ -515,6 +549,30 @@ struct ImportTimetablePage {
                     .onClick(() => {
                       this.getUIContext().getRouter().pushUrl({ url: 'pages/GradLoginPage' });
                     });
+                } else {
+                  Row({ space: 10 }) {
+                    Button('重试读取学期')
+                      .layoutWeight(1)
+                      .height(40)
+                      .fontSize(13)
+                      .fontColor(GradTheme.PRIMARY)
+                      .backgroundColor(GradTheme.PRIMARY_SOFT)
+                      .borderRadius(10)
+                      .onClick(() => {
+                        void this.loadSessionAndTerms();
+                      });
+                    Button('重新登录教务')
+                      .layoutWeight(1)
+                      .height(40)
+                      .fontSize(13)
+                      .fontColor(Color.White)
+                      .backgroundColor(GradTheme.PRIMARY)
+                      .borderRadius(10)
+                      .onClick(() => {
+                        this.getUIContext().getRouter().pushUrl({ url: 'pages/GradLoginPage' });
+                      });
+                  }
+                  .width('100%');
                 }
               }
               .width('100%')

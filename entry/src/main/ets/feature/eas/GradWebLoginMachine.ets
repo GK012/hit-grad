@@ -113,6 +113,11 @@ export class GradWebLoginMachine {
     // 阶段 3：正在预桥接 gcourse 课程系统
     if (this.stage === GradLoginStage.GCOURSE_BRIDGE) {
       if (GradEasUrls.hostOf(url) === GradEasUrls.hostOf(GradEasUrls.GCOURSE_BASE)) {
+        if (GradEasUrls.pathOf(url).includes('/to-welcome')) {
+          // /to-welcome 表示课程系统未拿到有效教学身份票据，不把无效 cookie 标为“双通道就绪”
+          this.completeLogin();
+          return;
+        }
         await this.captureGcourseAndFinish(url);
       }
       return;
