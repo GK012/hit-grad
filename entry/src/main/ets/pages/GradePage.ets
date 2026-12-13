@@ -27,11 +27,37 @@ struct GradePage {
   @State coursesText: string = '0';
   @State loading: boolean = false;
   @State errorMsg: string = '';
+  @State needRelogin: boolean = false;
   @State webBridgeActive: boolean = false;
+  @State webHint: string = '';
+  @State webProgress: number = 0;
+  @State webCurrentUrl: string = '';
+
   private webCtrl: webview.WebviewController = new webview.WebviewController();
-  private webCaptured: boolean = false;
+  private webGeneration: number = 0;
+  private webAttempt: number = 0;
+  private webTimeout: number = -1;
+  private webProbe: number = -1;
+
+  aboutToDisappear(): void {
+    this.closeWebBridge();
+  }
+
+  private closeWebBridge(message: string = ''): void {
+    this.webGeneration++;
+    this.webBridgeActive = false;
+    this.webProgress = 0;
+    clearTimeout(this.webTimeout);
+    clearTimeout(this.webProbe);
+    this.webTimeout = -1;
+    this.webProbe = -1;
+    if (message.length > 0) {
+      this.errorMsg = message;
+    }
+  }
 
   async aboutToAppear(): Promise<void> {
+    this.configureWebCookies();
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     this.session = await GradStorage.getInstance().loadSession();
@@ -42,7 +68,42 @@ struct GradePage {
     if (this.session !== undefined && this.session.isLoggedIn()) {
       void this.refreshGrades();
     } else if (this.allItems.length === 0) {
+      this.needRelogin = true;
       this.errorMsg = '请先登录本部研究生教务系统后查询成绩';
+    }
+  }
+
+  private configureWebCookies(): void {
+    try {
+      webview.WebCookieManager.putAcceptCookieEnabled(true);
+      webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+      webview.WebviewController.addIntelligentTrackingPreventionBypassingList(GradEasUrls.ITP_BYPASS_HOSTS);
+    } catch (_) {
+    }
+  }
+
+  private async seedWebCookiesIfEmpty(session: GradSession): Promise<void> {
+    try {
+      const existingYjsgl: string = await webview.WebCookieManager.fetchCookie(GradEasUrls.YJSGL_BASE + '/');
+      if (!existingYjsgl || existingYjsgl.trim().length === 0) {
+        session.yjsglCookies.forEach((value: string, key: string) => {
+          try {
+            webview.WebCookieManager.configCookieSync(GradEasUrls.YJSGL_BASE + '/', key + '=' + value + '; Path=/');
+          } catch (_) {
+          }
+        });
+      }
+      const existingGcourse: string = await webview.WebCookieManager.fetchCookie(GradEasUrls.GCOURSE_BASE + '/');
+      if ((!existingGcourse || existingGcourse.trim().length === 0) && session.gcourseCookies.size > 0) {
+        session.gcourseCookies.forEach((value: string, key: string) => {
+          try {
+            webview.WebCookieManager.configCookieSync(GradEasUrls.GCOURSE_BASE + '/', key + '=' + value + '; Path=/');
+          } catch (_) {
+          }
+        });
+      }
+      await webview.WebCookieManager.saveCookieAsync();
+    } catch (_) {
     }
   }
 
@@ -74,23 +135,63 @@ struct GradePage {
     this.coursesText = summary.totalCourses.toString();
   }
 
+  private async openWebBridge(initialHint: string): Promise<void> {
+    const session: GradSession | undefined = this.session;
+    if (session === undefined || !session.isLoggedIn() || session.demoMode) {
+      return;
+    }
+    this.configureWebCookies();
+    await this.seedWebCookiesIfEmpty(session);
+    this.loading = false;
+    this.errorMsg = '';
+    this.needRelogin = false;
+    this.webGeneration++;
+    this.webCtrl = new webview.WebviewController();
+    this.webAttempt = 0;
+    this.webProgress = 10;
+    this.webCurrentUrl = this.bridgeEntryUrl(session);
+    this.webHint = initialHint;
+    this.webBridgeActive = true;
+    clearTimeout(this.webTimeout);
+    this.webTimeout = setTimeout(() => {
+      this.closeWebBridge('网页通道等待超时，请点击右上角“刷新”或“网页同步”重试');
+    }, 120000);
+  }
+
+  private bridgeEntryUrl(session: GradSession): string {
+    const xh: string = session.studentId.trim();
+    if (xh.length >= 4) {
+      return GradEasUrls.YJSGL_BASE + GradEasUrls.YJSGL_GRADE_ENTRY + '?xh=' + encodeURIComponent(xh);
+    }
+    return GradEasUrls.YJSGL_BASE + GradEasUrls.YJSGL_GRADE_ENTRY;
+  }
+
   private async refreshGrades(): Promise<void> {
     if (this.loading || this.session === undefined || !this.session.isLoggedIn()) {
       return;
     }
     this.loading = true;
     this.errorMsg = '';
+    this.needRelogin = false;
+    const generation: number = this.webGeneration;
     try {
       const res: GradGradeResult = await GradEasService.fetchGrades(this.session);
+      if (generation !== this.webGeneration) {
+        return;
+      }
+      this.applyItems(res.items);
       await GradStorage.getInstance().saveSession(this.session);
       await GradStorage.getInstance().saveGradesCache(res);
-      this.applyItems(res.items);
     } catch (e) {
-      if (e instanceof GradEasError && e.kind === GradEasErrorKind.GCOURSE_BRIDGE_NEEDED) {
-        this.loading = false;
-        this.webCaptured = false;
-        this.webBridgeActive = true;
+      if (generation !== this.webGeneration) {
         return;
+      }
+      if (e instanceof GradEasError && e.kind === GradEasErrorKind.GCOURSE_BRIDGE_NEEDED) {
+        await this.openWebBridge('正在通过校内 VPN 网页通道读取研究生成绩…');
+        return;
+      }
+      if (e instanceof GradEasError && e.kind === GradEasErrorKind.YJSGL_EXPIRED) {
+        this.needRelogin = true;
       }
       this.errorMsg = e instanceof Error ? e.message : '成绩查询失败，请稍后重试';
     } finally {
@@ -99,43 +200,133 @@ struct GradePage {
   }
 
   private async handleWebPageEnd(url: string): Promise<void> {
-    if (!this.webBridgeActive || this.webCaptured || this.session === undefined) {
+    const session: GradSession | undefined = this.session;
+    if (!this.webBridgeActive || session === undefined) {
       return;
     }
-    if (GradEasUrls.hostOf(url) !== GradEasUrls.hostOf(GradEasUrls.GCOURSE_BASE)) {
+    this.webCurrentUrl = url;
+    this.webProgress = 100;
+    clearTimeout(this.webProbe);
+    const generation: number = this.webGeneration;
+    const attempt: number = ++this.webAttempt;
+
+    const path: string = GradEasUrls.pathOf(url);
+    if (path.includes('/authserver/login') || path.includes('/authserver/reauthcheck/')) {
+      this.webHint = '需要完成哈工大统一身份认证，登录后将自动读取成绩';
       return;
     }
+    if (!GradEasUrls.isBenbuGradHost(url)) {
+      this.webHint = '正在完成校内 VPN 跳转，若出现登录页请完成认证…';
+      return;
+    }
+    this.webHint = '已进入研究生系统，正在提取成绩表…';
+    await this.probeGrades(session, generation, attempt, 0, false);
+  }
+
+  private async probeGrades(session: GradSession, generation: number, attempt: number,
+    retry: number, manual: boolean): Promise<void> {
+    if (generation !== this.webGeneration || attempt !== this.webAttempt) {
+      return;
+    }
+    const xh: string = session.studentId.trim();
+    const endpoint: string = xh.length >= 4 ?
+      GradEasUrls.GCOURSE_GRADE_PAGE + '?xh=' + encodeURIComponent(xh) :
+      GradEasUrls.GCOURSE_GRADE_PAGE;
+    const gcourseHost: string = JSON.stringify(GradEasUrls.hostOf(GradEasUrls.GCOURSE_BASE));
+    const script: string =
+      '(function(){' +
+      '  var chunks = [];' +
+      '  function collect(doc, depth){' +
+      '    if(!doc || depth > 3) return;' +
+      '    try { if(doc.documentElement) chunks.push(doc.documentElement.outerHTML); } catch(e){}' +
+      '    try {' +
+      '      var frames = doc.querySelectorAll("iframe, frame");' +
+      '      for(var i=0;i<frames.length;i++){' +
+      '        try { collect(frames[i].contentDocument, depth + 1); } catch(e){}' +
+      '      }' +
+      '    } catch(e){}' +
+      '  }' +
+      '  if(location.hostname.toLowerCase() === ' + gcourseHost + ' && !window.__hitGradGradeRequested){' +
+      '    window.__hitGradGradeRequested = true;' +
+      '    try {' +
+      '      fetch(' + JSON.stringify(endpoint) + ', { credentials: "same-origin" })' +
+      '        .then(function(r){ return r.ok ? r.text() : ""; })' +
+      '        .then(function(t){ window.__hitGradGradeHtml = t; })' +
+      '        .catch(function(){ window.__hitGradGradeRequested = false; });' +
+      '    } catch(e){ window.__hitGradGradeRequested = false; }' +
+      '  }' +
+      '  if(window.__hitGradGradeHtml) chunks.push(window.__hitGradGradeHtml);' +
+      '  collect(document, 0);' +
+      '  return chunks.join("\\n<!--FRAME-->\\n");' +
+      '})()';
+
+    let items: GradGradeItem[] | undefined = undefined;
+    let htmlCombined: string = '';
     try {
-      const ck: string = await webview.WebCookieManager.fetchCookie(GradEasUrls.GCOURSE_BASE + '/');
-      const parsed: Map<string, string> = GradHttpClient.parseCookieHeader(ck ?? '');
-      if (parsed.size > 0) {
-        this.session.gcourseCookies = parsed;
-        this.session.gcourseSyncedAtMs = Date.now();
-        await GradStorage.getInstance().saveSession(this.session);
+      const raw: string = await this.webCtrl.runJavaScript(script);
+      htmlCombined = raw.startsWith('"') ? JSON.parse(raw) as string : raw;
+      items = GradEasService.parseGradesHtml(htmlCombined);
+    } catch (_) {
+    }
+    if (generation !== this.webGeneration || attempt !== this.webAttempt) {
+      return;
+    }
+
+    const explicitlyEmpty: boolean = items !== undefined && items.length === 0 &&
+      GradEasService.hasExplicitEmptyGradeNotice(htmlCombined);
+
+    if (items === undefined || (items.length === 0 && !explicitlyEmpty && retry < 8)) {
+      if (!manual && retry < 8) {
+        this.webProbe = setTimeout(() => {
+          void this.probeGrades(session, generation, attempt, retry + 1, false);
+        }, 1000);
+      } else {
+        this.webHint = '暂未自动识别到成绩表：若页面已显示成绩，可点击右上角“立即读取”，或手动点开成绩菜单后再点读取';
       }
-      const htmlRaw: string = await this.webCtrl.runJavaScript('document.documentElement.outerHTML');
-      let html: string = htmlRaw;
-      try {
-        const unquoted: Object = JSON.parse(htmlRaw) as Object;
-        if (typeof unquoted === 'string') {
-          html = unquoted as string;
+      return;
+    }
+
+    this.closeWebBridge();
+    this.errorMsg = '';
+    this.applyItems(items);
+    const result: GradGradeResult = new GradGradeResult();
+    result.items = items;
+    result.includesAllTerms = true;
+    result.fetchedAt = Date.now();
+    try {
+      await GradStorage.getInstance().saveGradesCache(result);
+      const cookie: string = await webview.WebCookieManager.fetchCookie(GradEasUrls.GCOURSE_BASE + endpoint);
+      const parsed: Map<string, string> = GradHttpClient.parseCookieHeader(cookie ?? '');
+      GradHttpClient.extractGatewayCookies(session.yjsglCookies).forEach((value: string, key: string) => {
+        if (!parsed.has(key)) {
+          parsed.set(key, value);
         }
-      } catch (_) {
-      }
-      const items: GradGradeItem[] | undefined = GradEasService.parseGradesHtml(html);
-      if (items !== undefined) {
-        this.webCaptured = true;
-        this.webBridgeActive = false;
-        const result: GradGradeResult = new GradGradeResult();
-        result.items = items;
-        result.includesAllTerms = true;
-        result.fetchedAt = Date.now();
-        await GradStorage.getInstance().saveGradesCache(result);
-        this.applyItems(items);
-        this.getUIContext().getPromptAction().showToast({ message: '已同步 ' + items.length.toString() + ' 门课程成绩' });
+      });
+      if (parsed.size > 0) {
+        session.gcourseCookies = parsed;
+        session.gcourseSyncedAtMs = Date.now();
+        await GradStorage.getInstance().saveSession(session);
       }
     } catch (_) {
     }
+    try {
+      this.getUIContext().getPromptAction().showToast({
+        message: items.length > 0 ? ('已同步 ' + items.length.toString() + ' 门课程成绩') : '已同步成绩单（当前暂无已公布成绩）'
+      });
+    } catch (_) {
+    }
+  }
+
+  private triggerManualRead(): void {
+    const session: GradSession | undefined = this.session;
+    if (!this.webBridgeActive || session === undefined) {
+      return;
+    }
+    clearTimeout(this.webProbe);
+    const generation: number = this.webGeneration;
+    const attempt: number = ++this.webAttempt;
+    this.webHint = '正在读取当前网页中的成绩表…';
+    void this.probeGrades(session, generation, attempt, 8, true);
   }
 
   build() {
@@ -152,27 +343,50 @@ struct GradePage {
         .backgroundColor(GradTheme.SURFACE_ALT)
         .onClick(() => {
           if (this.webBridgeActive) {
-            this.webBridgeActive = false;
+            this.closeWebBridge();
           } else {
             this.getUIContext().getRouter().back();
           }
         });
 
-        Text('研究生成绩与绩点')
+        Text(this.webBridgeActive ? '网页通道读取成绩' : '研究生成绩与绩点')
           .fontSize(18)
           .fontWeight(FontWeight.Medium)
           .fontColor(GradTheme.TEXT)
           .layoutWeight(1);
 
-        Button(this.loading ? '刷新中' : '刷新')
-          .fontSize(13)
-          .height(32)
-          .fontColor(GradTheme.PRIMARY)
-          .backgroundColor(GradTheme.PRIMARY_SOFT)
-          .enabled(!this.loading)
-          .onClick(() => {
-            void this.refreshGrades();
-          });
+        if (this.webBridgeActive) {
+          Button('立即读取')
+            .fontSize(13)
+            .height(32)
+            .fontColor(Color.White)
+            .backgroundColor(GradTheme.PRIMARY)
+            .onClick(() => {
+              this.triggerManualRead();
+            });
+        } else {
+          if (this.session !== undefined && this.session.isLoggedIn() && !this.session.demoMode) {
+            Button('网页同步')
+              .fontSize(12)
+              .height(32)
+              .fontColor(GradTheme.TEXT_SECONDARY)
+              .backgroundColor(GradTheme.SURFACE_ALT)
+              .enabled(!this.loading)
+              .onClick(() => {
+                void this.openWebBridge('正在通过网页通道打开研究生成绩单…');
+              });
+          }
+
+          Button(this.loading ? '刷新中' : '刷新')
+            .fontSize(13)
+            .height(32)
+            .fontColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_SOFT)
+            .enabled(!this.loading && this.session !== undefined && this.session.isLoggedIn())
+            .onClick(() => {
+              void this.refreshGrades();
+            });
+        }
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 12 })
@@ -181,19 +395,78 @@ struct GradePage {
 
       if (this.webBridgeActive && this.session !== undefined) {
         Column() {
-          Text('正在通过网页通道读取研究生课程成绩单…')
-            .fontSize(13)
-            .fontColor(GradTheme.PRIMARY)
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .backgroundColor(GradTheme.PRIMARY_SOFT);
+          Column({ space: 4 }) {
+            Text(this.webHint)
+              .fontSize(13)
+              .fontColor(GradTheme.PRIMARY)
+              .width('100%');
+            if (this.webCurrentUrl.length > 0) {
+              Text(this.webCurrentUrl)
+                .fontSize(11)
+                .fontColor(GradTheme.TEXT_MUTED)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%');
+            }
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .backgroundColor(GradTheme.PRIMARY_SOFT);
+
+          if (this.webProgress > 0 && this.webProgress < 100) {
+            Progress({ value: this.webProgress, total: 100, type: ProgressType.Linear })
+              .width('100%')
+              .height(3)
+              .color(GradTheme.PRIMARY);
+          }
+
           Web({
-            src: GradEasUrls.YJSGL_BASE + GradEasUrls.YJSGL_GRADE_ENTRY + '?xh=' + encodeURIComponent(this.session.studentId),
+            src: this.bridgeEntryUrl(this.session),
             controller: this.webCtrl
           })
             .javaScriptAccess(true)
             .domStorageAccess(true)
+            .databaseAccess(true)
             .mixedMode(MixedMode.All)
+            .multiWindowAccess(true)
+            .allowWindowOpenMethod(true)
+            .onControllerAttached(() => {
+              try {
+                this.webCtrl.setCustomUserAgent(GradEasUrls.DESKTOP_UA);
+              } catch (_) {
+              }
+            })
+            .onWindowNew((event) => {
+              if (event && event.targetUrl && event.targetUrl.length > 0) {
+                try {
+                  this.webCtrl.loadUrl(event.targetUrl);
+                } catch (_) {
+                }
+              }
+            })
+            .onPageBegin((event) => {
+              const url: string = event?.url ?? '';
+              if (url.length > 0) {
+                this.webCurrentUrl = url;
+              }
+            })
+            .onProgressChange((event) => {
+              this.webProgress = event?.newProgress ?? 0;
+            })
+            .onErrorReceive((event) => {
+              if (event && event.request && event.request.isMainFrame()) {
+                const desc: string = event.error ? event.error.getErrorInfo() : '页面加载失败';
+                this.webHint = '网页加载异常（' + desc + '），请确认已连接校园网/VPN 或返回重试';
+              }
+            })
+            .onHttpErrorReceive((event) => {
+              if (event && event.request && event.request.isMainFrame()) {
+                const code: number = event.response ? event.response.getResponseCode() : 0;
+                if (code >= 400) {
+                  this.webHint = '教务网页返回 HTTP ' + code.toString() + '，请尝试重新登录教务系统';
+                }
+              }
+            })
             .onPageEnd((event) => {
               void this.handleWebPageEnd(event?.url ?? '');
             })
@@ -256,26 +529,83 @@ struct GradePage {
             }
 
             if (this.errorMsg.length > 0) {
-              Text(this.errorMsg)
-                .fontSize(13)
-                .fontColor(GradTheme.DANGER)
-                .width('100%')
-                .padding(12)
-                .backgroundColor(GradTheme.DANGER_BG)
-                .borderRadius(10);
+              Column({ space: 10 }) {
+                Text(this.errorMsg)
+                  .fontSize(13)
+                  .fontColor(GradTheme.DANGER)
+                  .width('100%');
+
+                Row({ space: 10 }) {
+                  if (this.needRelogin || this.session === undefined || !this.session.isLoggedIn()) {
+                    Button('重新登录教务系统')
+                      .fontSize(13)
+                      .height(34)
+                      .fontColor(Color.White)
+                      .backgroundColor(GradTheme.PRIMARY)
+                      .onClick(() => {
+                        void this.getUIContext().getRouter().replaceUrl({ url: 'pages/GradLoginPage' });
+                      });
+                  }
+                  if (this.session !== undefined && this.session.isLoggedIn() && !this.session.demoMode) {
+                    Button('打开网页通道查看')
+                      .fontSize(13)
+                      .height(34)
+                      .fontColor(GradTheme.PRIMARY)
+                      .backgroundColor(GradTheme.SURFACE)
+                      .onClick(() => {
+                        void this.openWebBridge('正在通过网页通道打开研究生成绩单…');
+                      });
+                  }
+                }
+                .width('100%');
+              }
+              .width('100%')
+              .padding(12)
+              .backgroundColor(GradTheme.DANGER_BG)
+              .borderRadius(10);
             }
 
-            if (this.visibleItems.length === 0 && !this.loading) {
-              Column({ space: 8 }) {
+            if (this.loading) {
+              Row({ space: 10 }) {
+                LoadingProgress()
+                  .width(20)
+                  .height(20)
+                  .color(GradTheme.PRIMARY);
+                Text('正在从研究生课程系统查询成绩…')
+                  .fontSize(13)
+                  .fontColor(GradTheme.TEXT_SECONDARY);
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor(GradTheme.SURFACE)
+              .borderRadius(12)
+              .justifyContent(FlexAlign.Center);
+            }
+
+            if (this.visibleItems.length === 0 && !this.loading && this.errorMsg.length === 0) {
+              Column({ space: 10 }) {
                 Text('暂无已公布成绩记录')
                   .fontSize(15)
                   .fontColor(GradTheme.TEXT_SECONDARY);
-                Text('点击右上角“刷新”从研究生课程系统同步')
+                Text('可点击右上角“刷新”或通过“网页同步”查看研究生系统原始成绩单')
                   .fontSize(12)
-                  .fontColor(GradTheme.TEXT_MUTED);
+                  .fontColor(GradTheme.TEXT_MUTED)
+                  .textAlign(TextAlign.Center);
+                if (this.session !== undefined && this.session.isLoggedIn() && !this.session.demoMode) {
+                  Button('使用网页通道同步成绩')
+                    .fontSize(13)
+                    .height(36)
+                    .fontColor(Color.White)
+                    .backgroundColor(GradTheme.PRIMARY)
+                    .borderRadius(10)
+                    .margin({ top: 4 })
+                    .onClick(() => {
+                      void this.openWebBridge('正在通过网页通道读取研究生成绩…');
+                    });
+                }
               }
               .width('100%')
-              .padding({ top: 48, bottom: 48 })
+              .padding({ top: 44, bottom: 44, left: 16, right: 16 })
               .alignItems(HorizontalAlign.Center);
             } else {
               ForEach(this.visibleItems, (item: GradGradeItem, idx: number) => {

@@ -270,3 +270,19 @@ test('parseGradesHtml never mistakes 成绩学期 (2026秋季) for 成绩 and ha
   assert.equal(items[2].numericScore, -1);
   assert.equal(GradEasUrls.GCOURSE_CLASSROOM_PAGE, 'http://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080/yjsgl/outInterface/cdkb');
 });
+
+test('parseGradesHtml tolerates short rows, script tags, and detects explicit empty grade notice', () => {
+  const html = `
+    <table>
+      <script>var bad = "<tr><td>fake</td></tr>";</script>
+      <tr><th>课程代码</th><th>课程名称</th><th>学分</th><th>考核成绩</th><th>备注</th></tr>
+      <tr><td>G101</td><td>矩阵分析</td><td>3</td><td>94</td></tr>
+    </table>`;
+  const items = GradEasService.parseGradesHtml(html);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].courseName, '矩阵分析');
+  assert.equal(items[0].scoreText, '94');
+  assert.equal(items[0].numericScore, 94);
+  assert.equal(GradEasService.hasExplicitEmptyGradeNotice('<div>暂无已公布成绩记录</div>'), true);
+  assert.equal(GradEasService.hasExplicitEmptyGradeNotice('<table><tr><th>课程名称</th><th>成绩</th></tr></table>'), false);
+});

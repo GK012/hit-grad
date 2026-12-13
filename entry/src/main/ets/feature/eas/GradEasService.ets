@@ -219,15 +219,20 @@ export class GradEasService {
         GradEasUrls.GCOURSE_GRADE_PAGE + query, session.gcourseCookies, false, GradEasUrls.GCOURSE_GRADE_PAGE
       );
       if (directResp.statusCode === 200 && !GradHttpClient.isVpnVerifyBounce(directResp) &&
-        !GradHttpClient.isCasAuthExpired(directResp) &&
-        GradEasService.parseGradesHtml(directResp.body) !== undefined) {
-        html = directResp.body;
+        !GradHttpClient.isCasAuthExpired(directResp)) {
+        const directParsed: GradGradeItem[] | undefined = GradEasService.parseGradesHtml(directResp.body);
+        if (directParsed !== undefined &&
+          (directParsed.length > 0 || GradEasService.hasExplicitEmptyGradeNotice(directResp.body))) {
+          html = directResp.body;
+        }
       }
     }
 
     if (html.length === 0) {
       const entryBody: string = await GradEasService.openGcourseEntry(session, GradEasUrls.YJSGL_GRADE_ENTRY + query);
-      if (GradEasService.parseGradesHtml(entryBody) !== undefined) {
+      const entryParsed: GradGradeItem[] | undefined = GradEasService.parseGradesHtml(entryBody);
+      if (entryParsed !== undefined &&
+        (entryParsed.length > 0 || GradEasService.hasExplicitEmptyGradeNotice(entryBody))) {
         html = entryBody;
       } else {
         const resp: GradHttpResponse = await GradEasService.requestGcourse(
@@ -244,8 +249,8 @@ export class GradEasService {
     }
 
     const parsed: GradGradeItem[] | undefined = GradEasService.parseGradesHtml(html);
-    if (parsed === undefined) {
-      throw new GradEasError(GradEasErrorKind.PARSE, '未识别到本部研究生成绩表，请稍后重试');
+    if (parsed === undefined || (parsed.length === 0 && !GradEasService.hasExplicitEmptyGradeNotice(html))) {
+      throw new GradEasError(GradEasErrorKind.GCOURSE_BRIDGE_NEEDED, '正在通过网页通道读取成绩表');
     }
     const result: GradGradeResult = new GradGradeResult();
     result.fetchedAt = Date.now();
@@ -717,27 +722,46 @@ export class GradEasService {
 
   // ==================== 成绩解析与绩点计算 ====================
 
+  static hasExplicitEmptyGradeNotice(html: string): boolean {
+    const cleaned: string = html
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<[^>]*>/g, ' ');
+    return /暂无(?:成绩|数据|记录|已公布)|没有(?:符合|查询到|成绩|数据)|无成绩记录|查询结果为空/.test(cleaned);
+  }
+
   static parseGradesHtml(html: string): GradGradeItem[] | undefined {
+    const sanitized: string = html
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
     const tables: RegExp = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
-    let tableMatch: RegExpExecArray | null = tables.exec(html);
+    let tableMatch: RegExpExecArray | null = tables.exec(sanitized);
     let best: GradGradeItem[] | undefined = undefined;
+    const scoreHeaders: string[] = [
+      '最终成绩', '总成绩', '成绩', '总评成绩', '考核成绩', '考试成绩', '百分制成绩', '等级成绩', '总评', '分数'
+    ];
     while (tableMatch !== null) {
       const rows: string[][] = GradEasService.extractTableRows(tableMatch[1]);
       let headers: string[] = [];
+      let nameIdx: number = -1;
       const items: GradGradeItem[] = [];
       for (let r: number = 0; r < rows.length; r++) {
         const rawCells: string[] = rows[r];
         if (headers.length === 0) {
           const normalized: string[] = rawCells.map((c: string): string => c.replace(/[\s:：]/g, ''));
-          const hasCourseName: boolean = normalized.indexOf('课程名称') >= 0 || normalized.indexOf('课程名') >= 0;
+          const courseIdx: number = normalized.indexOf('课程名称') >= 0 ?
+            normalized.indexOf('课程名称') : normalized.indexOf('课程名');
           const hasExactScore: boolean =
-            ['最终成绩', '总成绩', '成绩', '总评成绩', '考核成绩'].some((k: string): boolean => normalized.indexOf(k) >= 0);
-          if (hasCourseName && hasExactScore) {
+            scoreHeaders.some((k: string): boolean => normalized.indexOf(k) >= 0);
+          if (courseIdx >= 0 && hasExactScore) {
             headers = normalized;
+            nameIdx = courseIdx;
           }
           continue;
         }
-        if (rawCells.length < headers.length) {
+        if (rawCells.length <= nameIdx) {
           continue;
         }
         const courseName: string = GradEasService.exactCell(headers, rawCells, ['课程名称', '课程名']);
@@ -748,7 +772,7 @@ export class GradEasService {
         item.courseName = courseName;
         item.courseCode = GradEasService.exactCell(headers, rawCells, ['课程代码', '课程号', '课程编号', '课号']);
         // 严格精确匹配成绩列，绝不误匹配“成绩学期 / 成绩时间 / 获得成绩时间”
-        item.scoreText = GradEasService.exactCell(headers, rawCells, ['最终成绩', '成绩', '总成绩', '总评成绩', '考核成绩']);
+        item.scoreText = GradEasService.exactCell(headers, rawCells, scoreHeaders);
         const numMatch: RegExpExecArray | null = /^(\d+(?:\.\d+)?)$/.exec(item.scoreText.trim());
         if (numMatch !== null) {
           const numVal: number = Number(numMatch[1]);
@@ -767,7 +791,7 @@ export class GradEasService {
       if (headers.length > 0 && (best === undefined || items.length > best.length)) {
         best = items;
       }
-      tableMatch = tables.exec(html);
+      tableMatch = tables.exec(sanitized);
     }
     return best;
   }
