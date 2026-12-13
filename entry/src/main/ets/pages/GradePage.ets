@@ -21,7 +21,10 @@ struct GradePage {
   @State visibleItems: GradGradeItem[] = [];
   @State termFilters: string[] = ['全部学期'];
   @State selectedFilter: string = '全部学期';
-  @State summary: GradGradeSummary = new GradGradeSummary();
+  @State avgText: string = '--';
+  @State gpaText: string = '--';
+  @State creditsText: string = '0';
+  @State coursesText: string = '0';
   @State loading: boolean = false;
   @State errorMsg: string = '';
   @State webBridgeActive: boolean = false;
@@ -64,7 +67,11 @@ struct GradePage {
     } else {
       this.visibleItems = this.allItems.filter((g: GradGradeItem): boolean => g.termName === this.selectedFilter);
     }
-    this.summary = GradEasService.computeGradeSummary(this.visibleItems);
+    const summary: GradGradeSummary = GradEasService.computeGradeSummary(this.visibleItems);
+    this.avgText = summary.weightedAvg > 0 ? summary.weightedAvg.toFixed(2) : '--';
+    this.gpaText = summary.weightedGpa > 0 ? summary.weightedGpa.toFixed(2) : '--';
+    this.creditsText = summary.totalCredits.toString();
+    this.coursesText = summary.totalCourses.toString();
   }
 
   private async refreshGrades(): Promise<void> {
@@ -198,12 +205,27 @@ struct GradePage {
       } else {
         Scroll() {
           Column({ space: 12 }) {
-            // 成绩汇总卡片
+            // 成绩汇总卡片（直接绑定 @State，避免 @Builder 值传递不刷新）
             Row() {
-              this.statCell('加权均分', this.summary.weightedAvg > 0 ? this.summary.weightedAvg.toFixed(2) : '--');
-              this.statCell('参考 GPA', this.summary.weightedGpa > 0 ? this.summary.weightedGpa.toFixed(2) : '--');
-              this.statCell('已修学分', this.summary.totalCredits.toString());
-              this.statCell('课程数', this.summary.totalCourses.toString());
+              Column({ space: 4 }) {
+                Text(this.avgText).fontSize(19).fontWeight(FontWeight.Bold).fontColor(Color.White);
+                Text('加权均分').fontSize(11).fontColor('#D8E8FF');
+              }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+
+              Column({ space: 4 }) {
+                Text(this.gpaText).fontSize(19).fontWeight(FontWeight.Bold).fontColor(Color.White);
+                Text('参考 GPA').fontSize(11).fontColor('#D8E8FF');
+              }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+
+              Column({ space: 4 }) {
+                Text(this.creditsText).fontSize(19).fontWeight(FontWeight.Bold).fontColor(Color.White);
+                Text('已修学分').fontSize(11).fontColor('#D8E8FF');
+              }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+
+              Column({ space: 4 }) {
+                Text(this.coursesText).fontSize(19).fontWeight(FontWeight.Bold).fontColor(Color.White);
+                Text('课程数').fontSize(11).fontColor('#D8E8FF');
+              }.layoutWeight(1).alignItems(HorizontalAlign.Center);
             }
             .width('100%')
             .padding(18)
@@ -274,11 +296,12 @@ struct GradePage {
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start);
 
-                  Text(item.scoreText)
-                    .fontSize(18)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(item.numericScore >= 85 || item.scoreText === '优秀' || item.scoreText === '合格' ?
-                      GradTheme.SUCCESS : GradTheme.PRIMARY);
+                  Text(item.scoreText.trim().length > 0 ? item.scoreText : '未出分')
+                    .fontSize(item.scoreText.trim().length > 0 ? 18 : 13)
+                    .fontWeight(item.scoreText.trim().length > 0 ? FontWeight.Bold : FontWeight.Regular)
+                    .fontColor(item.scoreText.trim().length === 0 ? GradTheme.TEXT_MUTED :
+                      (item.numericScore >= 85 || item.scoreText === '优秀' || item.scoreText === '合格' || item.scoreText === '免修' ?
+                        GradTheme.SUCCESS : GradTheme.PRIMARY));
                 }
                 .width('100%')
                 .padding(14)
@@ -299,20 +322,5 @@ struct GradePage {
     .width('100%')
     .height('100%')
     .backgroundColor(GradTheme.BG);
-  }
-
-  @Builder
-  private statCell(label: string, value: string) {
-    Column({ space: 4 }) {
-      Text(value)
-        .fontSize(19)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White);
-      Text(label)
-        .fontSize(11)
-        .fontColor('#D8E8FF');
-    }
-    .layoutWeight(1)
-    .alignItems(HorizontalAlign.Center);
   }
 }

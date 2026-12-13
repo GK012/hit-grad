@@ -95,6 +95,16 @@ struct WebBrowserPage {
           .domStorageAccess(true)
           .databaseAccess(true)
           .mixedMode(MixedMode.All)
+          .multiWindowAccess(true)
+          .allowWindowOpenMethod(true)
+          .onWindowNew((event) => {
+            if (event && event.targetUrl && event.targetUrl.length > 0) {
+              try {
+                this.webCtrl.loadUrl(event.targetUrl);
+              } catch (_) {
+              }
+            }
+          })
           .onTitleReceive((event) => {
             if (event && event.title && event.title.trim().length > 0) {
               this.pageTitle = event.title.trim();

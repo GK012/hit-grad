@@ -720,54 +720,66 @@ export class GradEasService {
   static parseGradesHtml(html: string): GradGradeItem[] | undefined {
     const tables: RegExp = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
     let tableMatch: RegExpExecArray | null = tables.exec(html);
+    let best: GradGradeItem[] | undefined = undefined;
     while (tableMatch !== null) {
       const rows: string[][] = GradEasService.extractTableRows(tableMatch[1]);
-      if (rows.length >= 1) {
-        const header: string[] = rows[0];
-        const nameCol: number = GradEasService.findColumn(header, ['课程名称', '课程名', '课程']);
-        const scoreCol: number = GradEasService.findColumn(header, ['总成绩', '成绩', '最终成绩', '总评']);
-        if (nameCol >= 0 && scoreCol >= 0) {
-          const codeCol: number = GradEasService.findColumn(header, ['课程代码', '课程编号', '课号']);
-          const termCol: number = GradEasService.findColumn(header, ['学年学期', '开课学期', '学期']);
-          const creditCol: number = GradEasService.findColumn(header, ['学分']);
-          const propCol: number = GradEasService.findColumn(header, ['课程性质', '课程类别', '类别']);
-          const items: GradGradeItem[] = [];
-          for (let i: number = 1; i < rows.length; i++) {
-            const cells: string[] = rows[i];
-            if (cells.length <= Math.max(nameCol, scoreCol)) {
-              continue;
-            }
-            const courseName: string = cells[nameCol].trim();
-            const scoreText: string = cells[scoreCol].trim();
-            if (courseName.length === 0 || courseName === '课程名称') {
-              continue;
-            }
-            const item: GradGradeItem = new GradGradeItem();
-            item.courseName = courseName;
-            item.scoreText = scoreText;
-            const num: number = Number(scoreText);
-            item.numericScore = Number.isFinite(num) && scoreText.length > 0 ? num : -1;
-            if (codeCol >= 0 && codeCol < cells.length) {
-              item.courseCode = cells[codeCol].trim();
-            }
-            if (termCol >= 0 && termCol < cells.length) {
-              item.termName = cells[termCol].trim();
-            }
-            if (creditCol >= 0 && creditCol < cells.length) {
-              const cVal: number = Number(cells[creditCol].trim());
-              item.credit = Number.isFinite(cVal) && cVal > 0 ? cVal : 0;
-            }
-            if (propCol >= 0 && propCol < cells.length) {
-              item.courseProperty = cells[propCol].trim();
-            }
-            items.push(item);
+      let headers: string[] = [];
+      const items: GradGradeItem[] = [];
+      for (let r: number = 0; r < rows.length; r++) {
+        const rawCells: string[] = rows[r];
+        if (headers.length === 0) {
+          const normalized: string[] = rawCells.map((c: string): string => c.replace(/[\s:：]/g, ''));
+          const hasCourseName: boolean = normalized.indexOf('课程名称') >= 0 || normalized.indexOf('课程名') >= 0;
+          const hasExactScore: boolean =
+            ['最终成绩', '总成绩', '成绩', '总评成绩', '考核成绩'].some((k: string): boolean => normalized.indexOf(k) >= 0);
+          if (hasCourseName && hasExactScore) {
+            headers = normalized;
           }
-          return items;
+          continue;
         }
+        if (rawCells.length < headers.length) {
+          continue;
+        }
+        const courseName: string = GradEasService.exactCell(headers, rawCells, ['课程名称', '课程名']);
+        if (courseName.length === 0 || courseName === '课程名称' || courseName === '课程名') {
+          continue;
+        }
+        const item: GradGradeItem = new GradGradeItem();
+        item.courseName = courseName;
+        item.courseCode = GradEasService.exactCell(headers, rawCells, ['课程代码', '课程号', '课程编号', '课号']);
+        // 严格精确匹配成绩列，绝不误匹配“成绩学期 / 成绩时间 / 获得成绩时间”
+        item.scoreText = GradEasService.exactCell(headers, rawCells, ['最终成绩', '成绩', '总成绩', '总评成绩', '考核成绩']);
+        const numMatch: RegExpExecArray | null = /^(\d+(?:\.\d+)?)$/.exec(item.scoreText.trim());
+        if (numMatch !== null) {
+          const numVal: number = Number(numMatch[1]);
+          item.numericScore = Number.isFinite(numVal) && numVal >= 0 && numVal <= 100 ? numVal : -1;
+        } else {
+          item.numericScore = -1;
+        }
+        item.termName = GradEasService.exactCell(headers, rawCells,
+          ['学年学期', '开课学期', '学期', '修读学期', '成绩学期', '获得成绩时间']);
+        const creditRaw: string = GradEasService.exactCell(headers, rawCells, ['学分', '课程学分']);
+        const creditVal: number = Number(creditRaw);
+        item.credit = Number.isFinite(creditVal) && creditVal > 0 ? creditVal : 0;
+        item.courseProperty = GradEasService.exactCell(headers, rawCells, ['课程性质', '课程类别', '修读方式', '类别']);
+        items.push(item);
+      }
+      if (headers.length > 0 && (best === undefined || items.length > best.length)) {
+        best = items;
       }
       tableMatch = tables.exec(html);
     }
-    return undefined;
+    return best;
+  }
+
+  private static exactCell(headers: string[], values: string[], names: string[]): string {
+    for (let i: number = 0; i < names.length; i++) {
+      const idx: number = headers.indexOf(names[i]);
+      if (idx >= 0 && idx < values.length) {
+        return values[idx].trim();
+      }
+    }
+    return '';
   }
 
   static computeGradeSummary(items: GradGradeItem[]): GradGradeSummary {

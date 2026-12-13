@@ -248,3 +248,25 @@ test('Compliance content includes unofficial disclaimer, privacy sections, and b
   assert.ok(ComplianceContent.PRIVACY_SECTIONS.length >= 5);
   assert.ok(ComplianceContent.USER_AGREEMENT_SECTIONS.length >= 3);
 });
+
+test('parseGradesHtml never mistakes 成绩学期 (2026秋季) for 成绩 and handles ungraded rows', () => {
+  const html = `
+    <table>
+      <tr><th colspan="6">研究生个人成绩单</th></tr>
+      <tr><th>课程代码</th><th>课程名称</th><th>学分</th><th>成绩学期</th><th>成绩</th><th>课程性质</th></tr>
+      <tr><td>G001</td><td>研究生实用英语</td><td>2</td><td>2026秋季</td><td>免修</td><td>公共必修</td></tr>
+      <tr><td>G002</td><td>数理方程</td><td>3</td><td>2026秋季</td><td>91</td><td>学位必修</td></tr>
+      <tr><td>G003</td><td>非线性振动</td><td>2</td><td></td><td></td><td>专业选修</td></tr>
+    </table>`;
+  const items = GradEasService.parseGradesHtml(html);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].scoreText, '免修');
+  assert.equal(items[0].termName, '2026秋季');
+  assert.equal(items[0].credit, 2);
+  assert.equal(items[1].scoreText, '91');
+  assert.equal(items[1].numericScore, 91);
+  assert.equal(items[1].termName, '2026秋季');
+  assert.equal(items[2].scoreText, '');
+  assert.equal(items[2].numericScore, -1);
+  assert.equal(GradEasUrls.GCOURSE_CLASSROOM_PAGE, 'http://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080/yjsgl/outInterface/cdkb');
+});

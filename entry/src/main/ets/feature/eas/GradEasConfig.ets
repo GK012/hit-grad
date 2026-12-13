@@ -22,7 +22,7 @@ export class GradEasUrls {
   static readonly GCOURSE_TIMETABLE_HISTORY: string = '/kbgl/queryXsckcbyy';
   static readonly GCOURSE_TIMETABLE_REFERER: string = '/kbgl/queryxskbxsy';
   static readonly GCOURSE_GRADE_PAGE: string = '/xscjb/queryXscjbByXh';
-  static readonly GCOURSE_CLASSROOM_PAGE: string = 'http://gcourse-hit-edu-cn.vpn.hit.edu.cn:1080/cdkb/querycdzy';
+  static readonly GCOURSE_CLASSROOM_PAGE: string = 'http://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080/yjsgl/outInterface/cdkb';
 
   /** 桌面浏览器 UA，确保教务返回完整桌面端 HTML/JSON */
   static readonly DESKTOP_UA: string =
