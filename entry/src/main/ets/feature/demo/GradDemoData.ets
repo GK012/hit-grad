@@ -14,6 +14,7 @@ import {
   GradTerm,
   GradTimetable
 } from '../../common/model/GradModels';
+import { MarketFeedMeta, MarketIntelItem } from '../../common/model/MarketModels';
 import { GradTimeUtils } from '../../common/util/GradTimeUtils';
 
 export class GradDemoData {
@@ -133,5 +134,91 @@ export class GradDemoData {
     e1.seat = 'A-18';
     e1.timestampMs = Date.now() + 20 * 24 * 60 * 60 * 1000;
     return [e1];
+  }
+
+  static createDemoMarketMeta(): MarketFeedMeta {
+    const meta: MarketFeedMeta = new MarketFeedMeta();
+    meta.digestSummary = '示例简报：一校区食堂新开窗口引发热议，有毕业师兄低价出 27 寸显示器，研究生院本周五开放学术讲座打卡与补贴申领，另有两条硕士同届交友帖。';
+    meta.updatedAt = Date.now();
+    meta.sourceLabel = '本地示例预览';
+    return meta;
+  }
+
+  static createDemoMarketItems(): MarketIntelItem[] {
+    const now: number = Date.now();
+    const list: MarketIntelItem[] = [];
+    const add = (id: string, category: string, title: string, summary: string,
+      highlights: string[], tags: string[], publishedAt: string, heatScore: number, offset: number): void => {
+      const item: MarketIntelItem = new MarketIntelItem();
+      item.id = id;
+      item.category = category;
+      item.title = title;
+      item.summary = summary;
+      item.highlights = highlights;
+      item.tags = tags;
+      item.sourceName = '示例校园情报';
+      item.sourceUrl = '';
+      item.publishedAt = publishedAt;
+      item.heatScore = heatScore;
+      item.createdAt = now - offset * 60000;
+      list.push(item);
+    };
+
+    add(
+      'demo_intel_gossip_1',
+      'gossip',
+      '学苑楼二楼新窗口排长队，大家实测褒贬不一',
+      '多位同学发帖讨论学苑二楼新开的铁板烧和砂锅窗口，普遍认为分量较足但晚饭高峰排队超过 20 分钟，评论区推荐错峰 17:10 前去吃。',
+      ['📍 一校区学苑楼', '💬 评论区热议', '⏰ 17:10 前可错峰'],
+      ['食堂测评', '热议'],
+      '今天 18:20',
+      92,
+      1
+    );
+    add(
+      'demo_intel_trade_1',
+      'trade',
+      '出 27 寸 2K 护眼显示器 + 人体工学支架（毕业清仓）',
+      '研三师兄即将离校，九成新 27 寸 IPS 2K 显示器带 Type-C 反向供电，无坏点，连同桌面夹持支架打包出，支持科学园或 A18 宿舍楼下当面验机。',
+      ['💰 520 元（打包）', '📍 科学园 / 一校区', '✨ 九成新支持验机'],
+      ['数码外设', '毕业出物'],
+      '今天 16:45',
+      86,
+      2
+    );
+    add(
+      'demo_intel_perk_1',
+      'perk',
+      '研究生院创新学术论坛开放报名，现场打卡计学术报告次数',
+      '本周五下午在活动中心 201 举行交叉学科前沿讲座，提前扫码报名可领定制帆布袋，到场签到可计入硕士/博士学术报告要求次数。',
+      ['🎁 计学术报告次数', '📍 活动中心 201', '⏰ 周五 14:00 截止'],
+      ['学术讲座', '研院福利'],
+      '今天 14:10',
+      88,
+      3
+    );
+    add(
+      'demo_intel_dating_1',
+      'dating',
+      '研二理工男诚觅校园搭子/对象：爱羽毛球与摄影',
+      '99 年研二在读，身高 180，平时在科学园做仿真科研，周末常在正心体育馆打羽毛球、偶尔拍胶片，希望认识三观合、性格开朗的同城或同校同学。',
+      ['🎓 研二在读', '🏸 羽毛球 / 摄影', '📍 本部科学园'],
+      ['脱单征友', '羽毛球搭子'],
+      '今天 12:30',
+      78,
+      4
+    );
+    add(
+      'demo_intel_trade_2',
+      'trade',
+      '求购九成新通勤山地车，预算 300-450 元',
+      '一校区往返科学园通勤用，要求刹车变速完好、带后座或车筐优先，本周内可随时当面看车交易。',
+      ['💰 预算 300-450 元', '📍 一校区 ↔ 科学园', '🚲 需刹车完好'],
+      ['求购', '自行车'],
+      '昨天 21:15',
+      72,
+      5
+    );
+    return list;
   }
 }

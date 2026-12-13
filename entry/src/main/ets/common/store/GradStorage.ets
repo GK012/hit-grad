@@ -12,6 +12,11 @@ import {
   GradTaskItem,
   GradTimetable
 } from '../model/GradModels';
+import {
+  MarketAiConfig,
+  MarketFeedMeta,
+  MarketIntelItem
+} from '../model/MarketModels';
 import { DATA_REVISION_KEY } from '../theme/GradTheme';
 
 const STORE_NAME: string = 'hit_grad_store';
@@ -22,6 +27,9 @@ const KEY_EXAMS: string = 'grad_exams_v1';
 const KEY_TASKS: string = 'grad_tasks_v1';
 const KEY_GRADES_CACHE: string = 'grad_grades_cache_v1';
 const KEY_PRIVACY_ACCEPTED: string = 'grad_privacy_accepted_v1';
+const KEY_MARKET_CONFIG: string = 'grad_market_config_v1';
+const KEY_MARKET_ITEMS: string = 'grad_market_items_v1';
+const KEY_MARKET_META: string = 'grad_market_meta_v1';
 
 interface KvPair {
   k: string;
@@ -406,5 +414,123 @@ export class GradStorage {
 
   async saveGradesCache(result: GradGradeResult): Promise<void> {
     await this.writeString(KEY_GRADES_CACHE, JSON.stringify(result));
+  }
+
+  // ==================== Campus Market Intel ====================
+
+  async loadMarketConfig(): Promise<MarketAiConfig> {
+    const cfg: MarketAiConfig = new MarketAiConfig();
+    const raw: string = await this.readString(KEY_MARKET_CONFIG);
+    if (raw.length === 0) {
+      return cfg;
+    }
+    try {
+      const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const baseUrl: string = String(rec['baseUrl'] ?? '').trim();
+      if (baseUrl.length > 0) {
+        cfg.baseUrl = baseUrl;
+      }
+      cfg.apiKey = String(rec['apiKey'] ?? '');
+      const model: string = String(rec['model'] ?? '').trim();
+      if (model.length > 0) {
+        cfg.model = model;
+      }
+      cfg.feedUrl = String(rec['feedUrl'] ?? '');
+      cfg.feedAuthHeader = String(rec['feedAuthHeader'] ?? '');
+      const webUrl: string = String(rec['marketWebUrl'] ?? '').trim();
+      if (webUrl.length > 0) {
+        cfg.marketWebUrl = webUrl;
+      }
+      cfg.customPromptHint = String(rec['customPromptHint'] ?? '');
+      const rawKw: Object | undefined = rec['watchKeywords'];
+      if (Array.isArray(rawKw)) {
+        cfg.watchKeywords = [];
+        for (let i: number = 0; i < (rawKw as Object[]).length; i++) {
+          const s: string = String((rawKw as Object[])[i] ?? '').trim();
+          if (s.length > 0) {
+            cfg.watchKeywords.push(s);
+          }
+        }
+      }
+      return cfg;
+    } catch (_) {
+      return cfg;
+    }
+  }
+
+  async saveMarketConfig(cfg: MarketAiConfig): Promise<void> {
+    await this.writeString(KEY_MARKET_CONFIG, JSON.stringify(cfg));
+  }
+
+  async loadMarketItems(): Promise<MarketIntelItem[]> {
+    const raw: string = await this.readString(KEY_MARKET_ITEMS);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      return arr.map((o: Object): MarketIntelItem => {
+        const rec: Record<string, Object> = o as Record<string, Object>;
+        const item: MarketIntelItem = new MarketIntelItem();
+        item.id = String(rec['id'] ?? '');
+        item.category = String(rec['category'] ?? 'other');
+        item.title = String(rec['title'] ?? '');
+        item.summary = String(rec['summary'] ?? '');
+        item.highlights = GradStorage.decodeStringArray(rec['highlights']);
+        item.tags = GradStorage.decodeStringArray(rec['tags']);
+        item.sourceName = String(rec['sourceName'] ?? '校园集市');
+        item.sourceUrl = String(rec['sourceUrl'] ?? '');
+        item.publishedAt = String(rec['publishedAt'] ?? '');
+        item.heatScore = Number(rec['heatScore'] ?? 60);
+        item.favorite = rec['favorite'] === true;
+        item.createdAt = Number(rec['createdAt'] ?? Date.now());
+        return item;
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async saveMarketItems(items: MarketIntelItem[]): Promise<void> {
+    await this.writeString(KEY_MARKET_ITEMS, JSON.stringify(items));
+  }
+
+  async loadMarketMeta(): Promise<MarketFeedMeta> {
+    const meta: MarketFeedMeta = new MarketFeedMeta();
+    const raw: string = await this.readString(KEY_MARKET_META);
+    if (raw.length === 0) {
+      return meta;
+    }
+    try {
+      const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      meta.digestSummary = String(rec['digestSummary'] ?? '');
+      meta.updatedAt = Number(rec['updatedAt'] ?? 0);
+      meta.sourceLabel = String(rec['sourceLabel'] ?? '');
+      return meta;
+    } catch (_) {
+      return meta;
+    }
+  }
+
+  async saveMarketMeta(meta: MarketFeedMeta): Promise<void> {
+    await this.writeString(KEY_MARKET_META, JSON.stringify(meta));
+  }
+
+  private static decodeStringArray(raw: Object | undefined): string[] {
+    if (raw === undefined || raw === null || !Array.isArray(raw)) {
+      return [];
+    }
+    const arr: Object[] = raw as Object[];
+    const out: string[] = [];
+    for (let i: number = 0; i < arr.length; i++) {
+      const s: string = String(arr[i] ?? '').trim();
+      if (s.length > 0) {
+        out.push(s);
+      }
+    }
+    return out;
   }
 }

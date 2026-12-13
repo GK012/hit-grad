@@ -12,6 +12,7 @@ hvigorw.bat
 
 # Signing materials & compiled packages (never commit personal certs/profiles)
 *.hap
+!releases/*.hap
 *.hsp
 *.app
 *.p12

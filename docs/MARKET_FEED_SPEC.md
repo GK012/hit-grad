@@ -1,0 +1,142 @@
+# 校园情报（Market Intel）自定义订阅源与 AI 配置规范
+# Campus Market AI Intel — Custom JSON Feed Specification & BYOK Guide
+
+<p>
+  <a href="#-中文规范">中文规范</a> ·
+  <a href="#-english-specification">English Specification</a>
+</p>
+
+---
+
+## 🇨🇳 中文规范
+
+**工大研助手（HIT Grad）** 底部导航栏内置 **「情报」** 板块，支持将校园集市、校园论坛或社群中的零散帖子通过 AI 自动过滤广告水帖，并归类提炼为：
+
+- `gossip`：**校园八卦**（热议事件、吃瓜吐槽、校园新鲜事）
+- `trade`：**二手买卖**（闲置出物、求购、转租、拼单，自动提取价格与校区）
+- `perk`：**校园福利**（免费福利、补贴、讲座打卡、兼职实习、优惠活动）
+- `dating`：**婚恋交友**（脱单征友、搭子招募、基本条件标签）
+- `other`：**校园综合**（失物招领、选课经验、求助等）
+
+### 一、三种接入方式
+
+1. **内置网页提取（零服务器）**  
+   在「情报 → 网页提取」中打开校园集市网页版（默认 `https://c.zanao.com/`，可自定义为任意校园网页），自行登录后点击底部 **「AI 总结当前页」**，App 会仅提取当前屏幕可见正文并调用你在本机配置的大模型完成分类归纳。
+2. **粘贴文本 AI 归纳（适配微信小程序 / QQ 群 / 微信群）**  
+   随手复制一段帖子或群聊记录，点击「情报 → 粘贴总结」，一键交由 AI 结构化拆分并存档。
+3. **自定义标准 JSON 订阅源（全自动每日简报）**  
+   在个人电脑、私有服务器或 Cloudflare Workers 上定时运行采集与 AI 总结（可使用本仓库附带的 `scripts/market-summarizer.mjs`），生成符合下方 JSON 协议的静态文件或接口，将地址填入「情报 → 配置 → 订阅源 URL」即可一键同步。
+
+> **安全提醒（针对 GitHub 开源自部署用户）**：请勿将个人 API Key、校园平台 Cookie/Token 或私有订阅源地址提交到公开 Git 仓库。App 内所有配置仅保存在手机本地 `Preferences` 中。
+
+### 二、标准 JSON 订阅源协议（`v1`）
+
+订阅源响应需返回 `application/json`（UTF-8），支持顶层对象格式（推荐）或直接返回 `items` 数组：
+
+```json
+{
+  "version": 1,
+  "sourceLabel": "校园集市 AI 日报",
+  "digestSummary": "今日一校区学苑二楼新窗口引发热议，毕业季有多台 2K 显示器低价转让，研院周五讲座可计学术报告次数。",
+  "items": [
+    {
+      "id": "20261214_trade_01",
+      "category": "trade",
+      "title": "出 27 寸 2K 护眼显示器 + 支架（毕业清仓）",
+      "summary": "研三师兄离校出九成新 27 寸 IPS 2K 显示器，支持 Type-C 供电，科学园或一校区当面验机。",
+      "highlights": [
+        "💰 520 元（含支架）",
+        "📍 科学园 / 一校区",
+        "✨ 支持当面验机"
+      ],
+      "tags": ["数码外设", "毕业出物"],
+      "sourceName": "校园集市",
+      "sourceUrl": "https://example.com/post/12345",
+      "publishedAt": "12-14 16:45",
+      "heatScore": 86
+    }
+  ]
+}
+```
+
+#### 字段说明
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `digestSummary` | `string` | 否 | 本期 1–2 句话 AI 总览简报（为空时客户端自动生成分类统计简报） |
+| `sourceLabel` | `string` | 否 | 本次同步来源名称 |
+| `items[].id` | `string` | 否 | 唯一 ID（用于去重；缺省时客户端按「分类+标题」自动去重） |
+| `items[].category` | `string` | 是 | `gossip` / `trade` / `perk` / `dating` / `other`（自动兼容中文别名如「八卦」「二手」「福利」「婚恋」） |
+| `items[].title` | `string` | 是 | 精炼标题（建议 ≤ 28 字） |
+| `items[].summary` | `string` | 是 | 2–3 句客观摘要 |
+| `items[].highlights` | `string[]` | 否 | 核心提取要点（价格、校区、截止时间、条件等） |
+| `items[].tags` | `string[]` | 否 | 短标签列表 |
+| `items[].sourceName` | `string` | 否 | 单条来源名 |
+| `items[].sourceUrl` | `string` | 否 | 原文跳转链接（留空则隐藏原文按钮） |
+| `items[].publishedAt` | `string` | 否 | 展示时间文本 |
+| `items[].heatScore` | `number` | 否 | 热度/重要度 `0–100`（≥ 82 显示热议角标） |
+
+### 三、配套定时总结脚本用法
+
+仓库内置零依赖 Node.js（18+）脚本 [scripts/market-summarizer.mjs](../scripts/market-summarizer.mjs)，可将任意导出的原始文本或 JSON 文件调用 OpenAI 兼容接口汇总为标准 `market-feed.json`：
+
+```powershell
+$env:AI_BASE_URL = "https://api.deepseek.com/v1"
+$env:AI_API_KEY  = "sk-your-key"
+$env:AI_MODEL    = "deepseek-chat"
+
+node scripts/market-summarizer.mjs --input raw_posts.txt --output market-feed.json --source "校园集市日报" --keywords "显示器,自行车,补贴"
+```
+
+---
+
+## 🇬🇧 English Specification
+
+The **Intel (`情报`)** bottom tab in **HIT Grad** uses AI to filter spam/ads from raw campus market, forum, or group-chat posts and distill them into five structured categories:
+
+- `gossip`: Campus gossip, trending discussions, and reviews
+- `trade`: Second-hand trading, sublets, and group buys (extracting price, campus, condition)
+- `perk`: Campus perks, stipends, lecture check-ins, internships, and discounts (extracting deadlines/eligibility)
+- `dating`: Dating, social matching, and activity buddies (extracting key profile tags)
+- `other`: Lost & found, course tips, and general campus info
+
+### 1. Three Pluggable Ingestion Modes
+
+1. **In-App ArkWeb Capture (Serverless)**: Open your campus market or forum webpage (defaults to `https://c.zanao.com/`, editable to any URL), log in normally, and tap **"AI Summarize Current Page"**. Only visible rendered text on the active page is sent to your configured AI endpoint.
+2. **Paste & Summarize**: Copy text from WeChat mini-programs or chat groups and use HarmonyOS's zero-permission `PasteButton` to summarize and archive structured cards locally.
+3. **Custom JSON Feed URL**: Host your own periodic JSON digest (e.g., on a personal server, NAS, or Cloudflare Worker) using the included [scripts/market-summarizer.mjs](../scripts/market-summarizer.mjs), then enter the URL and optional `Authorization` header in `Intel → Settings`.
+
+> **Security Note**: Never commit personal API keys, platform cookies/tokens, or private feed URLs to public repositories. All settings in HIT Grad are stored strictly locally in device `Preferences`.
+
+### 2. Standard JSON Feed Schema (`v1`)
+
+Serve `application/json` (UTF-8) returning either the top-level object below (recommended) or a bare array of `items`:
+
+| Field | Type | Required | Description |
+| :--- | :--- | :---: | :--- |
+| `digestSummary` | `string` | No | 1–2 sentence overview of the batch (auto-generated by the client if omitted) |
+| `sourceLabel` | `string` | No | Human-readable feed source label |
+| `items[].id` | `string` | No | Unique identifier for deduplication (falls back to `category + title`) |
+| `items[].category` | `string` | Yes | `gossip` \| `trade` \| `perk` \| `dating` \| `other` (Chinese aliases are auto-normalized) |
+| `items[].title` | `string` | Yes | Concise headline (recommended ≤ 28 chars) |
+| `items[].summary` | `string` | Yes | 2–3 sentence factual summary |
+| `items[].highlights` | `string[]` | No | Key extracted chips (price, campus, deadline, requirements) |
+| `items[].tags` | `string[]` | No | Short tag list |
+| `items[].sourceName` | `string` | No | Per-item source display name |
+| `items[].sourceUrl` | `string` | No | Optional original post URL |
+| `items[].publishedAt` | `string` | No | Display timestamp string |
+| `items[].heatScore` | `number` | No | Importance/heat score `0–100` (≥ 82 shows a trending badge) |
+
+### 3. Companion Summarizer CLI (`Node.js 18+`, Zero Dependencies)
+
+```bash
+export AI_BASE_URL="https://api.deepseek.com/v1"
+export AI_API_KEY="sk-your-key"
+export AI_MODEL="deepseek-chat"
+
+node scripts/market-summarizer.mjs \
+  --input raw_posts.txt \
+  --output market-feed.json \
+  --source "HIT Campus Market Digest" \
+  --keywords "monitor,bicycle,stipend"
+```

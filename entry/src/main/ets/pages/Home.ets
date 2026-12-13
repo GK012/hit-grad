@@ -1,11 +1,12 @@
 /**
  * Home.ets — 工大研助手（哈工大本部研究生专属客户端）主界面。
  *
- * 精简聚焦研究生的 4 大核心标签页：
+ * 精简聚焦研究生的 5 大核心标签页：
  *  0. 今日：教学周、下一节课倒计时、今日课表时间轴、近期考试与科研待办快捷勾选
  *  1. 课表：本部研究生 12 节周课表网格、周次切换、课程详情/手动加课/删除、一键教务导入
- *  2. 教务：本部研究生双会话状态、导入课表、成绩绩点、考试科研待办、场地课表、校内通知与研究生入口
- *  3. 我的：多课表管理、同步至手机系统日历、导出 ICS 预览、会话诊断与退出登录
+ *  2. 情报：校园集市 AI 情报看板（八卦/二手/福利/婚恋分类总结、网页提取、粘贴归纳、自定义订阅源）
+ *  3. 教务：本部研究生双会话状态、导入课表、成绩绩点、考试科研待办、场地课表、校内通知与研究生入口
+ *  4. 我的：多课表管理、同步至手机系统日历、导出 ICS 预览、会话诊断与退出登录
  */
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -37,6 +38,7 @@ import {
 import { GradEasUrls } from '../feature/eas/GradEasConfig';
 import { GradCalendarService, GradCalendarSyncResult } from '../feature/calendar/GradCalendarService';
 import { GradDemoData } from '../feature/demo/GradDemoData';
+import { MarketIntelTab } from '../components/MarketIntelTab';
 
 const PERIOD_ROW_HEIGHT: number = 58;
 const TIME_COL_WIDTH: number = 42;
@@ -130,6 +132,10 @@ struct Home {
     }
     if ((await store.loadExams()).length === 0) {
       await store.saveExams(demoExams);
+    }
+    if ((await store.loadMarketItems()).length === 0) {
+      await store.saveMarketItems(GradDemoData.createDemoMarketItems());
+      await store.saveMarketMeta(GradDemoData.createDemoMarketMeta());
     }
     await this.reloadAll(true);
     this.currentTab = 1;
@@ -303,6 +309,8 @@ struct Home {
         } else if (this.currentTab === 1) {
           this.timetableTab();
         } else if (this.currentTab === 2) {
+          MarketIntelTab();
+        } else if (this.currentTab === 3) {
           this.academicTab();
         } else {
           this.mineTab();
@@ -312,12 +320,13 @@ struct Home {
       .height('100%')
       .padding({ bottom: 64 + this.navBarInset });
 
-      // 底部 4 标签栏
+      // 底部 5 标签栏
       Row() {
         this.navItem(0, $r('sys.symbol.sun_max'), '今日');
         this.navItem(1, $r('sys.symbol.calendar'), '课表');
-        this.navItem(2, $r('sys.symbol.graduationcap'), '教务');
-        this.navItem(3, $r('sys.symbol.person'), '我的');
+        this.navItem(2, $r('sys.symbol.wand_and_stars'), '情报');
+        this.navItem(3, $r('sys.symbol.graduationcap'), '教务');
+        this.navItem(4, $r('sys.symbol.person'), '我的');
       }
       .width('100%')
       .height(64 + this.navBarInset)
