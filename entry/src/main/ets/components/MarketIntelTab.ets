@@ -10,8 +10,10 @@ import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
   getMarketCategoryMeta,
+  MARKET_AI_PRESETS,
   MARKET_CATEGORIES,
   MarketAiConfig,
+  MarketAiPreset,
   MarketCategoryMeta,
   MarketFeedMeta,
   MarketIntelItem
@@ -47,6 +49,10 @@ export struct MarketIntelTab {
   @State pasteSourceName: string = '校园集市 / 社群粘贴';
   @State pasteRawText: string = '';
 
+  // 快捷 API Key 一键配置（无需进高级设置）
+  @State quickApiKey: string = '';
+  @State quickPresetIndex: number = 0;
+
   // 情报详情弹窗
   @State selectedItem: MarketIntelItem | undefined = undefined;
 
@@ -65,6 +71,13 @@ export struct MarketIntelTab {
     this.config = await store.loadMarketConfig();
     this.items = await store.loadMarketItems();
     this.meta = await store.loadMarketMeta();
+    // 同步当前模型预设选中态
+    for (let i: number = 0; i < MARKET_AI_PRESETS.length; i++) {
+      if (MARKET_AI_PRESETS[i].baseUrl === this.config.baseUrl) {
+        this.quickPresetIndex = i;
+        break;
+      }
+    }
   }
 
   private openPage(url: string, params?: Record<string, string>): void {
@@ -75,24 +88,61 @@ export struct MarketIntelTab {
     this.getUIContext().getPromptAction().showToast({ message: msg });
   }
 
-  private async refreshFromFeed(): Promise<void> {
+  private async saveQuickApiKeyAndRun(): Promise<void> {
+    const key: string = this.quickApiKey.trim();
+    if (key.length < 6) {
+      this.showToast('请先粘贴你的 AI API Key');
+      return;
+    }
+    const preset: MarketAiPreset = MARKET_AI_PRESETS[this.quickPresetIndex] ?? MARKET_AI_PRESETS[0];
+    const cfg: MarketAiConfig = await GradStorage.getInstance().loadMarketConfig();
+    cfg.baseUrl = preset.baseUrl;
+    cfg.model = preset.model;
+    cfg.apiKey = key;
+    await GradStorage.getInstance().saveMarketConfig(cfg);
+    this.config = cfg;
+    this.quickApiKey = '';
+    this.showToast('已保存 ' + preset.name + ' 密钥，正在为你抓取最新校园情报…');
+    await this.refreshSmart();
+  }
+
+  /** 智能一键刷新：已配私有订阅源则拉订阅源；否则零配置直接抓取校内最新动态并 AI 汇总！ */
+  private async refreshSmart(): Promise<void> {
     if (this.refreshingFeed) {
       return;
     }
-    if (!this.config.hasFeedUrl()) {
-      this.showToast('尚未配置自定义 JSON 订阅源，请先前往配置页填写');
-      this.openPage('pages/MarketSettingsPage');
+    if (this.config.hasFeedUrl()) {
+      this.refreshingFeed = true;
+      this.statusMessage = '正在拉取自定义 JSON 订阅源…';
+      try {
+        const res: MarketParseResult = await MarketIntelService.fetchFeedFromUrl(this.config);
+        await this.saveParsedResult(res);
+        this.statusMessage = '';
+        this.showToast('已更新 ' + res.items.length.toString() + ' 条校园情报');
+      } catch (e) {
+        const msg: string = (e as Error)?.message ?? '订阅源拉取失败';
+        this.statusMessage = msg;
+        this.showToast(msg);
+      } finally {
+        this.refreshingFeed = false;
+      }
       return;
     }
+
+    if (!this.config.hasAiReady()) {
+      this.showToast('请先在上方填入你的 AI API Key，其他已全部预填好');
+      return;
+    }
+
     this.refreshingFeed = true;
-    this.statusMessage = '正在拉取订阅源…';
+    this.statusMessage = '正在抓取今日哈工大 & 研究生院最新动态并调用 AI 分类提炼…';
     try {
-      const res: MarketParseResult = await MarketIntelService.fetchFeedFromUrl(this.config);
+      const res: MarketParseResult = await MarketIntelService.fetchLiveCampusDigestWithAi(this.config);
       await this.saveParsedResult(res);
       this.statusMessage = '';
-      this.showToast('已更新 ' + res.items.length.toString() + ' 条校园情报');
+      this.showToast('AI 已为你提炼 ' + res.items.length.toString() + ' 条最新校园情报');
     } catch (e) {
-      const msg: string = (e as Error)?.message ?? '订阅源拉取失败';
+      const msg: string = (e as Error)?.message ?? '一键刷新失败';
       this.statusMessage = msg;
       this.showToast(msg);
     } finally {
@@ -317,8 +367,17 @@ export struct MarketIntelTab {
             // 三大核心快捷操作入口
             Row({ space: 8 }) {
               this.quickActionCard(
-                '网页提取',
-                '集市/论坛 AI 速览',
+                this.refreshingFeed ? 'AI 刷新中…' : '一键 AI 刷新',
+                this.config.hasFeedUrl() ? '同步订阅日报' : '直采校内最新动态',
+                '#059669',
+                '#ECFDF5',
+                () => {
+                  void this.refreshSmart();
+                }
+              );
+              this.quickActionCard(
+                '刷校园集市',
+                '打开集市一键总结',
                 '#0A4DA2',
                 '#EBF3FF',
                 () => {
@@ -336,17 +395,13 @@ export struct MarketIntelTab {
                   this.showPasteModal = true;
                 }
               );
-              this.quickActionCard(
-                this.refreshingFeed ? '拉取中…' : '拉取订阅',
-                this.config.hasFeedUrl() ? '同步 JSON 日报' : '配置私有源',
-                '#059669',
-                '#ECFDF5',
-                () => {
-                  void this.refreshFromFeed();
-                }
-              );
             }
             .width('100%');
+
+            // 未填 API Key 时直接在顶部给出“只填一个密钥即可开用”的极简卡片
+            if (!this.config.hasAiReady()) {
+              this.quickKeySetupCard();
+            }
 
             // 状态提示条
             if (this.statusMessage.length > 0) {
@@ -697,48 +752,72 @@ export struct MarketIntelTab {
   }
 
   @Builder
-  private emptyGuideCard() {
-    Column({ space: 12 }) {
-      Text('打造你的哈工大 AI 校园情报站')
-        .fontSize(16)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(GradTheme.TEXT);
-
-      Text('自动把校园集市、论坛或社群里的刷屏信息去重去广告，提炼为「校园八卦 · 二手买卖 · 校园福利 · 婚恋交友」结构化卡片：')
-        .fontSize(13)
-        .lineHeight(20)
-        .fontColor(GradTheme.TEXT_SECONDARY);
-
-      Column({ space: 6 }) {
-        Text('1. 网页提取：在内置浏览器打开校园集市/论坛登录后，点「AI 总结当前页」')
-          .fontSize(12)
-          .fontColor(GradTheme.TEXT_SECONDARY);
-        Text('2. 粘贴总结：从微信小程序/QQ群/微信群复制一段帖子，一键 AI 分类存档')
-          .fontSize(12)
-          .fontColor(GradTheme.TEXT_SECONDARY);
-        Text('3. 自定义订阅：对接你私有定时脚本产出的标准 JSON 日报，一键自动刷新')
-          .fontSize(12)
-          .fontColor(GradTheme.TEXT_SECONDARY);
+  private quickKeySetupCard() {
+    Column({ space: 10 }) {
+      Row({ space: 6 }) {
+        Text('只需填一个 API Key 即可开用')
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(GradTheme.TEXT)
+          .layoutWeight(1);
+        Text('其余已全预填')
+          .fontSize(11)
+          .fontColor(GradTheme.SUCCESS)
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(8)
+          .backgroundColor(GradTheme.SUCCESS_BG);
       }
-      .alignItems(HorizontalAlign.Start)
-      .width('100%')
-      .padding(12)
-      .borderRadius(12)
-      .backgroundColor(GradTheme.SURFACE_ALT);
+      .width('100%');
 
-      Row({ space: 10 }) {
-        Button('去配置 AI / 订阅源')
+      Text('接口地址、模型名、校园集市入口、关键词雷达和 Prompt 都已预填好。选你的模型厂商，粘贴 API Key（仅存本机）即可一键 AI 总结：')
+        .fontSize(12)
+        .lineHeight(18)
+        .fontColor(GradTheme.TEXT_SECONDARY)
+        .width('100%');
+
+      Scroll() {
+        Row({ space: 6 }) {
+          ForEach(MARKET_AI_PRESETS, (preset: MarketAiPreset, idx: number) => {
+            Text(preset.name)
+              .fontSize(11)
+              .fontColor(this.quickPresetIndex === idx ? '#FFFFFF' : GradTheme.PRIMARY)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(12)
+              .backgroundColor(this.quickPresetIndex === idx ? GradTheme.PRIMARY : GradTheme.PRIMARY_SOFT)
+              .onClick(() => {
+                this.quickPresetIndex = idx;
+              });
+          }, (preset: MarketAiPreset): string => preset.name);
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%');
+
+      TextInput({ text: this.quickApiKey, placeholder: '粘贴你的 API Key（如 sk-...）' })
+        .type(InputType.Password)
+        .fontSize(13)
+        .height(42)
+        .borderRadius(10)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .onChange((v: string) => {
+          this.quickApiKey = v;
+        });
+
+      Row({ space: 8 }) {
+        Button(this.refreshingFeed ? '正在 AI 汇总…' : '保存并一键获取最新情报')
           .fontSize(13)
+          .fontWeight(FontWeight.Medium)
           .height(40)
           .layoutWeight(1)
+          .enabled(!this.refreshingFeed)
           .backgroundColor(GradTheme.PRIMARY)
           .onClick(() => {
-            this.openPage('pages/MarketSettingsPage');
+            void this.saveQuickApiKeyAndRun();
           });
-        Button('载入示例预览')
+        Button('先看示例')
           .fontSize(13)
           .height(40)
-          .layoutWeight(1)
           .fontColor(GradTheme.PRIMARY)
           .backgroundColor(GradTheme.PRIMARY_SOFT)
           .onClick(() => {
@@ -749,7 +828,65 @@ export struct MarketIntelTab {
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
-    .padding(18)
+    .padding(14)
+    .borderRadius(16)
+    .backgroundColor(GradTheme.SURFACE)
+    .border({ width: 1.5, color: GradTheme.PRIMARY });
+  }
+
+  @Builder
+  private emptyGuideCard() {
+    Column({ space: 10 }) {
+      Text('还没有情报卡片？点上方按钮立即开始')
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(GradTheme.TEXT);
+
+      Column({ space: 6 }) {
+        Text('• 一键 AI 刷新：直接抓今日哈工大 & 研究生院最新讲座、补贴、福利并 AI 提炼')
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(GradTheme.TEXT_SECONDARY);
+        Text('• 刷校园集市：打开校园集市网页（c.zanao.com），登录后点底部「AI 总结当前页」抓八卦/二手/婚恋')
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(GradTheme.TEXT_SECONDARY);
+        Text('• 粘贴总结：从微信小程序 / QQ 群复制任意帖子，一键 AI 分类存档')
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(GradTheme.TEXT_SECONDARY);
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .padding(12)
+      .borderRadius(12)
+      .backgroundColor(GradTheme.SURFACE_ALT);
+
+      if (this.config.hasAiReady()) {
+        Row({ space: 10 }) {
+          Button('一键 AI 刷新校内动态')
+            .fontSize(13)
+            .height(40)
+            .layoutWeight(1)
+            .backgroundColor(GradTheme.PRIMARY)
+            .onClick(() => {
+              void this.refreshSmart();
+            });
+          Button('载入示例预览')
+            .fontSize(13)
+            .height(40)
+            .fontColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_SOFT)
+            .onClick(() => {
+              void this.loadDemoPreview();
+            });
+        }
+        .width('100%');
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(16)
     .borderRadius(16)
     .backgroundColor(GradTheme.SURFACE)
     .border({ width: 1, color: GradTheme.DIVIDER });

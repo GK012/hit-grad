@@ -33,6 +33,7 @@ struct MarketSettingsPage {
 
   @State testingAi: boolean = false;
   @State fetchingFeed: boolean = false;
+  @State showAdvanced: boolean = false;
   @State statusTip: string = '';
 
   async aboutToAppear(): Promise<void> {
@@ -188,14 +189,24 @@ struct MarketSettingsPage {
               .backgroundColor(GradTheme.PRIMARY_SOFT);
           }
 
-          // 1. AI 模型配置卡片
+          // 1. 极简必填卡片：只填 API Key 即可开用
           Column({ space: 10 }) {
-            Text('一、AI 大模型接口（BYOK，仅存本机）')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(GradTheme.TEXT);
+            Row({ space: 6 }) {
+              Text('只需填写 API Key（其余已全预填）')
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(GradTheme.TEXT)
+                .layoutWeight(1);
+              Text('仅存本机')
+                .fontSize(11)
+                .fontColor(GradTheme.SUCCESS)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(8)
+                .backgroundColor(GradTheme.SUCCESS_BG);
+            }
+            .width('100%');
 
-            Text('支持任意 OpenAI 兼容接口（DeepSeek / 通义千问 / 硅基流动 / Gemini 等），点下方快捷模板自动填入地址与推荐模型：')
+            Text('选择你使用的模型厂商，下面只填你的 API Key 即可立刻使用 AI 校园情报总结：')
               .fontSize(12)
               .lineHeight(18)
               .fontColor(GradTheme.TEXT_SECONDARY);
@@ -212,155 +223,217 @@ struct MarketSettingsPage {
                   .onClick(() => {
                     this.baseUrl = preset.baseUrl;
                     this.model = preset.model;
-                    this.statusTip = '已应用模板：' + preset.name + '（' + preset.hint + '）';
+                    this.statusTip = '已切换为：' + preset.name + '（' + preset.model + '）';
                   });
               }, (preset: MarketAiPreset): string => preset.name);
             }
             .width('100%');
 
-            this.fieldLabel('Base URL');
-            TextInput({ text: this.baseUrl, placeholder: 'https://api.deepseek.com/v1' })
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.baseUrl = v;
-              });
-
-            this.fieldLabel('API Key（仅保存在手机本地，绝不上传）');
-            TextInput({ text: this.apiKey, placeholder: 'sk-...' })
+            this.fieldLabel('API Key（唯一必填项，绝不上传第三方服务器）');
+            TextInput({ text: this.apiKey, placeholder: '粘贴你的 API Key（如 sk-...）' })
               .type(InputType.Password)
-              .fontSize(13)
-              .height(40)
+              .fontSize(14)
+              .height(44)
               .borderRadius(10)
               .backgroundColor(GradTheme.SURFACE_ALT)
               .onChange((v: string) => {
                 this.apiKey = v;
               });
 
-            this.fieldLabel('模型名称 (Model)');
-            TextInput({ text: this.model, placeholder: 'deepseek-chat' })
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.model = v;
-              });
+            Text('当前预设：' + this.model + ' · 默认集市入口 ' + this.marketWebUrl)
+              .fontSize(11)
+              .fontColor(GradTheme.TEXT_MUTED)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%');
 
-            this.fieldLabel('自定义总结关注偏好（可选）');
-            TextInput({ text: this.customPromptHint, placeholder: '例如：重点关注一校区二手、博士补贴和学术讲座' })
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.customPromptHint = v;
-              });
-
-            Button(this.testingAi ? '正在测试连通性…' : '保存并测试 AI 连接')
-              .fontSize(13)
-              .height(40)
-              .width('100%')
-              .enabled(!this.testingAi)
-              .fontColor(GradTheme.PRIMARY)
-              .backgroundColor(GradTheme.PRIMARY_SOFT)
-              .onClick(() => {
-                void this.testAi();
-              });
+            Row({ space: 8 }) {
+              Button('保存并返回')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .height(40)
+                .layoutWeight(1)
+                .backgroundColor(GradTheme.PRIMARY)
+                .onClick(async () => {
+                  await this.saveConfig(true);
+                  this.getUIContext().getRouter().back();
+                });
+              Button(this.testingAi ? '测试中…' : '测试连通')
+                .fontSize(13)
+                .height(40)
+                .enabled(!this.testingAi)
+                .fontColor(GradTheme.PRIMARY)
+                .backgroundColor(GradTheme.PRIMARY_SOFT)
+                .onClick(() => {
+                  void this.testAi();
+                });
+            }
+            .width('100%');
           }
           .alignItems(HorizontalAlign.Start)
           .width('100%')
           .padding(16)
           .borderRadius(16)
           .backgroundColor(GradTheme.SURFACE)
-          .border({ width: 1, color: GradTheme.DIVIDER });
+          .border({ width: 1.5, color: GradTheme.PRIMARY });
 
-          // 2. 自定义标准 JSON 订阅源
-          Column({ space: 10 }) {
-            Text('二、自定义 JSON 订阅源（推荐全自动日报）')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(GradTheme.TEXT);
+          // 折叠展开开关：高级配置（已预填好，通常不用改）
+          Row() {
+            Column({ space: 2 }) {
+              Text('高级配置（均已预填好，按需自定义）')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(GradTheme.TEXT);
+              Text('Base URL · 模型名 · 关键词雷达 · 集市网址 · 私有 JSON 订阅源')
+                .fontSize(11)
+                .fontColor(GradTheme.TEXT_MUTED);
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1);
 
-            Text('可在你自己的电脑、云服务器或 Cloudflare Worker 上定时汇总校园集市文本，配合仓库 scripts/market-summarizer.mjs 生成标准 JSON 日报并填入此处。')
+            Text(this.showAdvanced ? '收起 ▲' : '展开 ▼')
               .fontSize(12)
-              .lineHeight(18)
-              .fontColor(GradTheme.TEXT_SECONDARY);
-
-            this.fieldLabel('订阅源 URL（留空则仅使用网页提取与粘贴总结）');
-            TextInput({ text: this.feedUrl, placeholder: 'https://your-private-host/market-feed.json' })
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.feedUrl = v;
-              });
-
-            this.fieldLabel('可选 Authorization 鉴权头（保护私有订阅源）');
-            TextInput({ text: this.feedAuthHeader, placeholder: 'Bearer your-secret-token（可选）' })
-              .type(InputType.Password)
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.feedAuthHeader = v;
-              });
-
-            Button(this.fetchingFeed ? '正在拉取订阅源…' : '保存并立即拉取订阅源')
-              .fontSize(13)
-              .height(40)
-              .width('100%')
-              .enabled(!this.fetchingFeed)
-              .fontColor('#059669')
-              .backgroundColor('#ECFDF5')
-              .onClick(() => {
-                void this.testAndFetchFeed();
-              });
+              .fontColor(GradTheme.PRIMARY);
           }
-          .alignItems(HorizontalAlign.Start)
           .width('100%')
-          .padding(16)
-          .borderRadius(16)
+          .padding(14)
+          .borderRadius(14)
           .backgroundColor(GradTheme.SURFACE)
-          .border({ width: 1, color: GradTheme.DIVIDER });
+          .border({ width: 1, color: GradTheme.DIVIDER })
+          .onClick(() => {
+            this.showAdvanced = !this.showAdvanced;
+          });
 
-          // 3. 网页默认入口与关键词雷达
-          Column({ space: 10 }) {
-            Text('三、默认集市网址与关键词雷达')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(GradTheme.TEXT);
+          if (this.showAdvanced) {
+            // 高级 AI 参数
+            Column({ space: 10 }) {
+              Text('AI 接口与总结偏好')
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(GradTheme.TEXT);
 
-            this.fieldLabel('默认打开的校园集市 / 论坛网址');
-            TextInput({ text: this.marketWebUrl, placeholder: 'https://c.zanao.com/' })
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.marketWebUrl = v;
-              });
+              this.fieldLabel('Base URL');
+              TextInput({ text: this.baseUrl, placeholder: 'https://api.deepseek.com/v1' })
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.baseUrl = v;
+                });
 
-            this.fieldLabel('关键词雷达（逗号分隔，命中情报将自动高亮置顶）');
-            TextInput({ text: this.keywordsText, placeholder: '显示器, 自行车, 补贴, 实习, 羽毛球' })
-              .fontSize(13)
-              .height(40)
-              .borderRadius(10)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .onChange((v: string) => {
-                this.keywordsText = v;
-              });
+              this.fieldLabel('模型名称 (Model)');
+              TextInput({ text: this.model, placeholder: 'deepseek-chat' })
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.model = v;
+                });
+
+              this.fieldLabel('AI 总结关注偏好（已预填本部研究生偏好）');
+              TextInput({ text: this.customPromptHint, placeholder: '重点关注哈工大本部研究生动态…' })
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.customPromptHint = v;
+                });
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding(16)
+            .borderRadius(16)
+            .backgroundColor(GradTheme.SURFACE)
+            .border({ width: 1, color: GradTheme.DIVIDER });
+
+            // 网页默认入口与关键词雷达
+            Column({ space: 10 }) {
+              Text('默认集市网址与关键词雷达')
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(GradTheme.TEXT);
+
+              this.fieldLabel('默认打开的校园集市 / 论坛网址');
+              TextInput({ text: this.marketWebUrl, placeholder: 'https://c.zanao.com/' })
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.marketWebUrl = v;
+                });
+
+              this.fieldLabel('关键词雷达（逗号分隔，命中情报将自动高亮置顶）');
+              TextInput({ text: this.keywordsText, placeholder: '显示器, 自行车, 补贴, 讲座, 实习' })
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.keywordsText = v;
+                });
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding(16)
+            .borderRadius(16)
+            .backgroundColor(GradTheme.SURFACE)
+            .border({ width: 1, color: GradTheme.DIVIDER });
+
+            // 可选私有 JSON 订阅源
+            Column({ space: 10 }) {
+              Text('可选：自定义私有 JSON 订阅源')
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(GradTheme.TEXT);
+
+              Text('留空即可直接用「一键 AI 刷新」与「刷校园集市」；如果你自己搭了定时脚本生成标准 JSON，可在此填入。')
+                .fontSize(12)
+                .lineHeight(18)
+                .fontColor(GradTheme.TEXT_SECONDARY);
+
+              this.fieldLabel('订阅源 URL（可选）');
+              TextInput({ text: this.feedUrl, placeholder: 'https://your-private-host/market-feed.json' })
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.feedUrl = v;
+                });
+
+              this.fieldLabel('可选 Authorization 鉴权头');
+              TextInput({ text: this.feedAuthHeader, placeholder: 'Bearer your-secret-token（可选）' })
+                .type(InputType.Password)
+                .fontSize(13)
+                .height(40)
+                .borderRadius(10)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .onChange((v: string) => {
+                  this.feedAuthHeader = v;
+                });
+
+              Button(this.fetchingFeed ? '正在拉取订阅源…' : '保存并立即拉取订阅源')
+                .fontSize(13)
+                .height(40)
+                .width('100%')
+                .enabled(!this.fetchingFeed)
+                .fontColor('#059669')
+                .backgroundColor('#ECFDF5')
+                .onClick(() => {
+                  void this.testAndFetchFeed();
+                });
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding(16)
+            .borderRadius(16)
+            .backgroundColor(GradTheme.SURFACE)
+            .border({ width: 1, color: GradTheme.DIVIDER });
           }
-          .alignItems(HorizontalAlign.Start)
-          .width('100%')
-          .padding(16)
-          .borderRadius(16)
-          .backgroundColor(GradTheme.SURFACE)
-          .border({ width: 1, color: GradTheme.DIVIDER });
 
           // 4. 本地数据工具
           Row({ space: 10 }) {

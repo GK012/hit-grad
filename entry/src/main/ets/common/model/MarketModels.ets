@@ -100,20 +100,27 @@ export const MARKET_WEB_PRESETS: MarketWebPreset[] = [
   new MarketWebPreset('研究生院通知', 'https://hitgs.hit.edu.cn/tzgg/list.htm')
 ];
 
+export const DEFAULT_MARKET_WATCH_KEYWORDS: string[] = [
+  '显示器', '自行车', '补贴', '讲座', '奖学金', '实习', '兼职', '羽毛球', '转租'
+];
+
+export const DEFAULT_MARKET_PROMPT_HINT: string =
+  '重点关注哈工大本部（一校区、二校区、科学园）研究生的校园八卦吃瓜、高性价比二手出物、校内免费福利/补贴/讲座打卡，以及优质婚恋交友信息，自动过滤培训与中介广告。';
+
 export class MarketAiConfig {
   baseUrl: string = 'https://api.deepseek.com/v1';
   apiKey: string = '';
   model: string = 'deepseek-chat';
-  /** 自定义标准 JSON 订阅源 URL（详见 docs/MARKET_FEED_SPEC.md） */
+  /** 自定义标准 JSON 订阅源 URL（可选，留空时一键刷新自动抓取校内公开动态并 AI 总结） */
   feedUrl: string = '';
   /** 可选订阅源鉴权 Header（如 Bearer your_token） */
   feedAuthHeader: string = '';
   /** 内置网页提取默认打开的校园集市/论坛网址 */
   marketWebUrl: string = 'https://c.zanao.com/';
-  /** 关键词雷达（命中后卡片高亮置顶提示） */
-  watchKeywords: string[] = [];
-  /** 可选自定义 AI 总结关注偏好 */
-  customPromptHint: string = '';
+  /** 关键词雷达（已预填常用词，命中后卡片高亮置顶） */
+  watchKeywords: string[] = DEFAULT_MARKET_WATCH_KEYWORDS.slice();
+  /** 自定义 AI 总结关注偏好（已预填哈工大本部研究生偏好） */
+  customPromptHint: string = DEFAULT_MARKET_PROMPT_HINT;
 
   hasAiReady(): boolean {
     return this.baseUrl.trim().length > 0 && this.apiKey.trim().length > 0 && this.model.trim().length > 0;

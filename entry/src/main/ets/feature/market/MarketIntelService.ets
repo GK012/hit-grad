@@ -9,8 +9,9 @@
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { generateId } from '../../common/model/GradModels';
+import { generateId, GradNoticeItem } from '../../common/model/GradModels';
 import { MarketAiConfig, MarketIntelItem } from '../../common/model/MarketModels';
+import { GradNoticeService } from '../campus/GradNoticeService';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'HITGradMarket';
@@ -332,6 +333,40 @@ export class MarketIntelService {
       throw new MarketServiceError('订阅源请求失败（HTTP ' + resp.statusCode.toString() + '）');
     }
     return MarketIntelService.parseFeedJson(resp.body, '自定义订阅源', '');
+  }
+
+  /**
+   * 零配置一键获取最新校内动态（今日哈工大 + 研究生院公告）并用用户填写的 AI Key 自动分类提炼。
+   * 解决“只填了 API Key、没搭私有订阅源也能一键拉出真实最新情报”的痛点。
+   */
+  static async fetchLiveCampusDigestWithAi(config: MarketAiConfig): Promise<MarketParseResult> {
+    if (!config.hasAiReady()) {
+      throw new MarketServiceError('请先填写你的 AI API Key');
+    }
+    const results: GradNoticeItem[][] = await Promise.all([
+      GradNoticeService.fetchTodayHitNotices(0),
+      GradNoticeService.fetchGraduateSchoolNotices()
+    ]);
+    const todayList: GradNoticeItem[] = results[0] ?? [];
+    const gsList: GradNoticeItem[] = results[1] ?? [];
+    const lines: string[] = [];
+    for (let i: number = 0; i < todayList.length && i < 18; i++) {
+      const it: GradNoticeItem = todayList[i];
+      lines.push('[今日哈工大 · ' + it.source + ' · ' + it.date + '] ' + it.title + ' | 链接: ' + it.url);
+    }
+    for (let i: number = 0; i < gsList.length && i < 12; i++) {
+      const it: GradNoticeItem = gsList[i];
+      lines.push('[哈工大研究生院 · ' + it.date + '] ' + it.title + ' | 链接: ' + it.url);
+    }
+    if (lines.length === 0) {
+      throw new MarketServiceError('暂时未能拉取到校内公开动态，请检查手机网络后重试');
+    }
+    return MarketIntelService.summarizeWithAi(
+      lines.join('\n'),
+      '哈工大最新校内动态',
+      'https://today.hit.edu.cn/',
+      config
+    );
   }
 
   /**

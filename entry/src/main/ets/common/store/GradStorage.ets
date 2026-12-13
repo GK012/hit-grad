@@ -441,9 +441,12 @@ export class GradStorage {
       if (webUrl.length > 0) {
         cfg.marketWebUrl = webUrl;
       }
-      cfg.customPromptHint = String(rec['customPromptHint'] ?? '');
+      const hint: string = String(rec['customPromptHint'] ?? '').trim();
+      if (hint.length > 0) {
+        cfg.customPromptHint = hint;
+      }
       const rawKw: Object | undefined = rec['watchKeywords'];
-      if (Array.isArray(rawKw)) {
+      if (Array.isArray(rawKw) && (rawKw as Object[]).length > 0) {
         cfg.watchKeywords = [];
         for (let i: number = 0; i < (rawKw as Object[]).length; i++) {
           const s: string = String((rawKw as Object[])[i] ?? '').trim();
