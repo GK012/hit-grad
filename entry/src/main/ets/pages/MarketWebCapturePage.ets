@@ -31,9 +31,9 @@ struct MarketWebCapturePage {
   @StorageProp(NAV_BAR_KEY) navBarInset: number = 24;
 
   @State config: MarketAiConfig = new MarketAiConfig();
-  @State urlInput: string = 'https://c.zanao.com/';
-  @State loadedUrl: string = 'https://c.zanao.com/';
-  @State pageTitle: string = '集市网页提取';
+  @State urlInput: string = 'https://today.hit.edu.cn/';
+  @State loadedUrl: string = 'https://today.hit.edu.cn/';
+  @State pageTitle: string = '公开网页提取';
   @State progress: number = 0;
   @State busy: boolean = false;
   @State bannerText: string = '';
@@ -55,7 +55,7 @@ struct MarketWebCapturePage {
       }
     }
     if (!initialUrl.startsWith('http://') && !initialUrl.startsWith('https://')) {
-      initialUrl = 'https://c.zanao.com/';
+      initialUrl = 'https://today.hit.edu.cn/';
     }
     this.urlInput = initialUrl;
     this.loadedUrl = initialUrl;
@@ -191,7 +191,7 @@ struct MarketWebCapturePage {
           this.getUIContext().getRouter().back();
         });
 
-        TextInput({ text: this.urlInput, placeholder: '输入校园集市或论坛网址…' })
+        TextInput({ text: this.urlInput, placeholder: '输入任意公开网站、论坛或资讯网址…' })
           .fontSize(13)
           .height(36)
           .borderRadius(10)

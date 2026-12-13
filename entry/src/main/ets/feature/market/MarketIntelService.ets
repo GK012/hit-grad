@@ -10,7 +10,7 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { generateId, GradNoticeItem } from '../../common/model/GradModels';
-import { MarketAiConfig, MarketIntelItem } from '../../common/model/MarketModels';
+import { HitJobItem, MarketAiConfig, MarketIntelItem } from '../../common/model/MarketModels';
 import { GradNoticeService } from '../campus/GradNoticeService';
 
 const DOMAIN: number = 0x0000;
@@ -57,8 +57,26 @@ export class MarketIntelService {
     if (s.length === 0) {
       return 'other';
     }
+    if (s === 'lianpei' || s.includes('联培') || s.includes('研究院') || s.includes('异地基地')) {
+      return 'lianpei';
+    }
+    if (s === 'mentor' || s.includes('导师') || s.includes('选导') || s.includes('课题组')) {
+      return 'mentor';
+    }
+    if (s === 'avoid' || s.includes('避雷') || s.includes('劝退')) {
+      return 'avoid';
+    }
+    if (s === 'campus' || s.includes('校内') || s.includes('学校通知') || s.includes('研院')) {
+      return 'campus';
+    }
+    if (s === 'hot' || s.includes('全网') || s.includes('热搜') || s.includes('热榜') || s.includes('热点')) {
+      return 'hot';
+    }
+    if (s === 'tech' || s.includes('科技') || s.includes('ai') || s.includes('数码') || s.includes('技术')) {
+      return 'tech';
+    }
     if (s === 'gossip' || s.includes('八卦') || s.includes('吃瓜') || s.includes('树洞') ||
-      s.includes('吐槽') || s.includes('热议') || s.includes('瓜')) {
+      s.includes('吐槽') || s.includes('热议') || s.includes('瓜') || s.includes('舆情')) {
       return 'gossip';
     }
     if (s === 'trade' || s.includes('二手') || s.includes('买卖') || s.includes('闲置') ||
@@ -67,7 +85,7 @@ export class MarketIntelService {
     }
     if (s === 'perk' || s.includes('福利') || s.includes('羊毛') || s.includes('优惠') ||
       s.includes('补贴') || s.includes('兼职') || s.includes('实习') || s.includes('奖学金') ||
-      s.includes('讲座') || s.includes('免费') || s.includes('领券')) {
+      s.includes('讲座') || s.includes('免费') || s.includes('领券') || s.includes('工具')) {
       return 'perk';
     }
     if (s === 'dating' || s.includes('婚恋') || s.includes('脱单') || s.includes('交友') ||
@@ -154,6 +172,7 @@ export class MarketIntelService {
       const item: MarketIntelItem = new MarketIntelItem();
       const rawId: string = MarketIntelService.safeStr(r['id']);
       item.id = rawId.length > 0 ? rawId : generateId('intel');
+      item.channel = MarketIntelService.safeStr(r['channel']) || 'realtime';
       item.category = MarketIntelService.normalizeCategory(MarketIntelService.safeStr(r['category']));
       item.title = title.length > 0 ? title : summary.substring(0, 28);
       item.summary = summary.length > 0 ? summary : title;
@@ -168,6 +187,7 @@ export class MarketIntelService {
       const rawHeat: number = Number(r['heatScore'] ?? r['heat'] ?? 65);
       item.heatScore = isNaN(rawHeat) ? 65 : Math.max(0, Math.min(100, Math.round(rawHeat)));
       item.favorite = r['favorite'] === true;
+      item.aiSummarized = r['aiSummarized'] === true;
       const rawCreated: number = Number(r['createdAt'] ?? Date.now() - i * 10);
       item.createdAt = isNaN(rawCreated) || rawCreated <= 0 ? Date.now() - i * 10 : rawCreated;
       out.items.push(item);
@@ -367,6 +387,175 @@ export class MarketIntelService {
       'https://today.hit.edu.cn/',
       config
     );
+  }
+
+  /**
+   * 专栏 1（AI 实时信息）：对多公开源（校内+校外热榜+科技社区）最新原始条目进行 AI 跨源去噪与深度提炼。
+   */
+  static async summarizeRealtimeItemsWithAi(rawItems: MarketIntelItem[],
+    config: MarketAiConfig): Promise<MarketParseResult> {
+    if (!config.hasAiReady()) {
+      throw new MarketServiceError('请先填写你的 AI API Key 与 Model ID');
+    }
+    if (rawItems.length === 0) {
+      throw new MarketServiceError('当前暂无可提炼的实时条目，请先点击刷新抓取');
+    }
+    const lines: string[] = [];
+    for (let i: number = 0; i < rawItems.length && i < 45; i++) {
+      const it: MarketIntelItem = rawItems[i];
+      lines.push('[' + it.sourceName + ' | ' + it.publishedAt + '] ' + it.title +
+        (it.summary.length > 0 ? ' — ' + it.summary.substring(0, 80) : '') +
+        (it.sourceUrl.length > 0 ? ' | URL: ' + it.sourceUrl : ''));
+    }
+
+    const sysPrompt: string =
+      '你是「工大研助手」的实时情报主编，服务于哈尔滨工业大学（本部）研究生。\n' +
+      '请把下面来自校内官网、全网热榜和科技社区的实时条目做跨源合并去重、过滤水帖和纯广告，挑选最有价值的 12~16 条，按以下 6 类输出：\n' +
+      '- campus：校内动态（今日哈工大、研究生院、校内通知与讲座）\n' +
+      '- hot：全网热议（实时社会/高校/B站/热搜大事件）\n' +
+      '- tech：科技AI（AI 前沿、数码硬件、工程技术、开发社区）\n' +
+      '- perk：福利工具（免费工具、限免福利、补贴、实用效率技巧）\n' +
+      '- gossip：吐槽吃瓜（趣味讨论与热议话题）\n' +
+      '- other：综合情报\n\n' +
+      '严格只输出合法 JSON 对象，字段：digestSummary（2句话总览今日校内+全网重点）、items（每条含 category, title, summary, highlights[], tags[], sourceName, sourceUrl, publishedAt, heatScore）。务必保留原始 sourceUrl。';
+
+    let userPrompt: string = '';
+    if (config.watchKeywords.length > 0) {
+      userPrompt += '用户关键词雷达（命中请优先保留并提高 heatScore）：' + config.watchKeywords.join('、') + '\n';
+    }
+    if (config.customPromptHint.trim().length > 0) {
+      userPrompt += '用户关注偏好：' + config.customPromptHint.trim() + '\n';
+    }
+    userPrompt += '\n最新多源实时列表：\n' + lines.join('\n');
+
+    const aiContent: string = await MarketIntelService.callChatCompletions([
+      new AiChatMessage('system', sysPrompt),
+      new AiChatMessage('user', userPrompt)
+    ], config, 60000);
+
+    const parsed: MarketParseResult = MarketIntelService.parseFeedJson(aiContent, 'AI 多源精编', '');
+    for (let i: number = 0; i < parsed.items.length; i++) {
+      parsed.items[i].channel = 'realtime';
+      parsed.items[i].aiSummarized = true;
+    }
+    return parsed;
+  }
+
+  /**
+   * 专栏 2（哈工大就业）：结合用户专业关键词（默认力学/机械）对最新就业与宣讲会生成 AI 投递简报。
+   */
+  static async summarizeJobsWithAi(jobs: HitJobItem[], majorKeywords: string[],
+    config: MarketAiConfig): Promise<string> {
+    if (!config.hasAiReady()) {
+      throw new MarketServiceError('请先填写你的 AI API Key 与 Model ID');
+    }
+    if (jobs.length === 0) {
+      throw new MarketServiceError('当前暂无就业数据，请先刷新哈工大就业源');
+    }
+    const lines: string[] = [];
+    for (let i: number = 0; i < jobs.length && i < 32; i++) {
+      const j: HitJobItem = jobs[i];
+      const tag: string = j.kind === 'talk' ? '宣讲会' : (j.kind === 'notice' ? '公告' : '招聘');
+      const badges: string[] = [];
+      if (j.isDefense) badges.push('国防重点');
+      if (j.isCentralSoe) badges.push('央企');
+      if (j.isFortune500) badges.push('世界500强');
+      if (j.matchedMajors.length > 0) badges.push('命中:' + j.matchedMajors.join('/'));
+      lines.push('[' + tag + (badges.length > 0 ? ' · ' + badges.join(',') : '') + '] ' +
+        j.title + ' | ' + j.summary + ' | 日期:' + (j.eventDate || j.publishDate));
+    }
+
+    const majorText: string = majorKeywords.length > 0 ? majorKeywords.join('、') : '力学、机械';
+    const sysPrompt: string =
+      '你是哈工大本部研究生的专属就业顾问。请根据提供的哈工大就业网与今日哈工大最新招聘/宣讲会列表，' +
+      '针对「' + majorText + '」方向研究生，输出一份简洁、高信息密度的 4~6 行中文就业简报（纯文本，不要使用 Markdown 标题符号）：\n' +
+      '1) 点出最值得重点关注的 3~5 家单位/宣讲会（注明时间/地点/国防或院所属性）；\n' +
+      '2) 总结近期岗位趋势与投递提醒。控制在 240 字以内。';
+
+    const reply: string = await MarketIntelService.callChatCompletions([
+      new AiChatMessage('system', sysPrompt),
+      new AiChatMessage('user', '当前目标专业关键词：' + majorText + '\n\n最新就业列表：\n' + lines.join('\n'))
+    ], config, 50000);
+
+    return reply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  }
+
+  /**
+   * 专栏 3（校园吃瓜）：把公开社区关于哈工大的吐槽/导师避雷/生活/实习体验/研究院联培动态交给 AI 汇总提炼。
+   */
+  static async summarizeGossipItemsWithAi(rawItems: MarketIntelItem[],
+    config: MarketAiConfig): Promise<MarketParseResult> {
+    if (!config.hasAiReady()) {
+      throw new MarketServiceError('请先填写你的 AI API Key 与 Model ID');
+    }
+    if (rawItems.length === 0) {
+      throw new MarketServiceError('当前暂无校园吃瓜条目，请先点刷新抓取');
+    }
+    const lines: string[] = [];
+    for (let i: number = 0; i < rawItems.length && i < 36; i++) {
+      const it: MarketIntelItem = rawItems[i];
+      lines.push('[' + it.sourceName + ' | ' + it.publishedAt + '] ' + it.title +
+        (it.summary.length > 0 ? ' — ' + it.summary.substring(0, 90) : '') +
+        (it.sourceUrl.length > 0 ? ' | URL: ' + it.sourceUrl : ''));
+    }
+
+    const sysPrompt: string =
+      '你是「工大研助手」的校园舆论整理员。以下内容来自 B站/CSDN/掘金等公开社区中涉及哈尔滨工业大学（哈工大）的学生吐槽、导师讨论、学校舆情、实习体验避雷、以及郑州/重庆/苏州/深圳等研究院与联培动态。\n' +
+      '请去重归纳最有参考价值的 10~15 条，在摘要中保持客观转述（标注“网友反馈/社区讨论”，不将其当作官方定论），并严格归入以下 5 类：\n' +
+      '- lianpei：研究院/联培（异地研究院、校企联培宿舍/补助/课题/体验）\n' +
+      '- mentor：导师/科研（选导经验、课题组氛围、科研吐槽）\n' +
+      '- avoid：避雷/实习（实习体验、求职避雷、劝退提醒）\n' +
+      '- gossip：吐槽吃瓜（校园舆情、热点讨论、学生吐槽）\n' +
+      '- trade：二手生活（食堂、宿舍、租房与生活动态）\n\n' +
+      '严格只输出合法 JSON 对象，字段：digestSummary（2句话概括近期哈工大社区最热的吐槽/联培/避雷风向，并提示仅供参考）、items（每条含 category, title, summary, highlights[], tags[], sourceName, sourceUrl, publishedAt, heatScore）。务必保留原始 sourceUrl。';
+
+    const aiContent: string = await MarketIntelService.callChatCompletions([
+      new AiChatMessage('system', sysPrompt),
+      new AiChatMessage('user', '最新哈工大公开社区动态：\n' + lines.join('\n'))
+    ], config, 60000);
+
+    const parsed: MarketParseResult = MarketIntelService.parseFeedJson(aiContent, 'AI 吃瓜精编', '');
+    for (let i: number = 0; i < parsed.items.length; i++) {
+      parsed.items[i].channel = 'gossip';
+      parsed.items[i].aiSummarized = true;
+    }
+    return parsed;
+  }
+
+  private static async callChatCompletions(messages: AiChatMessage[], config: MarketAiConfig,
+    timeoutMs: number): Promise<string> {
+    const endpoint: string = MarketIntelService.normalizeChatEndpoint(config.baseUrl);
+    const payloadObj: Record<string, Object> = {
+      'model': config.model.trim(),
+      'temperature': 0.25,
+      'messages': messages
+    };
+    const headers: Map<string, string> = new Map<string, string>();
+    headers.set('Content-Type', 'application/json');
+    headers.set('Authorization', 'Bearer ' + config.apiKey.trim());
+
+    const resp: HttpResult = await MarketIntelService.httpFetch(
+      endpoint, 'POST', headers, JSON.stringify(payloadObj), timeoutMs
+    );
+    if (resp.statusCode === 0) {
+      throw new MarketServiceError('连接 AI 接口失败，请检查 Base URL 与手机网络');
+    }
+    if (resp.statusCode === 401 || resp.statusCode === 403) {
+      throw new MarketServiceError('AI 鉴权失败（HTTP ' + resp.statusCode.toString() + '），请检查 API Key 或 Model ID 是否有效');
+    }
+    if (resp.statusCode === 429) {
+      throw new MarketServiceError('AI 接口触发频率或额度限制（HTTP 429），请稍后重试');
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      const detail: string = MarketIntelService.extractErrorDetail(resp.body);
+      throw new MarketServiceError('AI 请求失败（HTTP ' + resp.statusCode.toString() + '）' +
+        (detail.length > 0 ? '：' + detail : ''));
+    }
+    const aiContent: string = MarketIntelService.extractChatReplyContent(resp.body);
+    if (aiContent.length === 0) {
+      throw new MarketServiceError('AI 返回内容为空，请确认 Model ID 与接口兼容 OpenAI 格式');
+    }
+    return aiContent;
   }
 
   /**

@@ -13,6 +13,7 @@ import {
   GradTimetable
 } from '../model/GradModels';
 import {
+  HitJobItem,
   MarketAiConfig,
   MarketFeedMeta,
   MarketIntelItem
@@ -30,6 +31,10 @@ const KEY_PRIVACY_ACCEPTED: string = 'grad_privacy_accepted_v1';
 const KEY_MARKET_CONFIG: string = 'grad_market_config_v1';
 const KEY_MARKET_ITEMS: string = 'grad_market_items_v1';
 const KEY_MARKET_META: string = 'grad_market_meta_v1';
+const KEY_JOB_ITEMS: string = 'grad_job_items_v1';
+const KEY_JOB_META: string = 'grad_job_meta_v1';
+const KEY_GOSSIP_ITEMS: string = 'grad_gossip_items_v1';
+const KEY_GOSSIP_META: string = 'grad_gossip_meta_v1';
 
 interface KvPair {
   k: string;
@@ -438,7 +443,7 @@ export class GradStorage {
       cfg.feedUrl = String(rec['feedUrl'] ?? '');
       cfg.feedAuthHeader = String(rec['feedAuthHeader'] ?? '');
       const webUrl: string = String(rec['marketWebUrl'] ?? '').trim();
-      if (webUrl.length > 0) {
+      if (webUrl.length > 0 && !webUrl.includes('zanao.com')) {
         cfg.marketWebUrl = webUrl;
       }
       const hint: string = String(rec['customPromptHint'] ?? '').trim();
@@ -447,13 +452,26 @@ export class GradStorage {
       }
       const rawKw: Object | undefined = rec['watchKeywords'];
       if (Array.isArray(rawKw) && (rawKw as Object[]).length > 0) {
-        cfg.watchKeywords = [];
-        for (let i: number = 0; i < (rawKw as Object[]).length; i++) {
-          const s: string = String((rawKw as Object[])[i] ?? '').trim();
-          if (s.length > 0) {
-            cfg.watchKeywords.push(s);
-          }
-        }
+        cfg.watchKeywords = GradStorage.decodeStringArray(rawKw);
+      }
+      const rawSources: Object | undefined = rec['enabledSourceIds'];
+      if (Array.isArray(rawSources)) {
+        cfg.enabledSourceIds = GradStorage.decodeStringArray(rawSources);
+      }
+      const rawCustomRss: Object | undefined = rec['customRssUrls'];
+      if (Array.isArray(rawCustomRss)) {
+        cfg.customRssUrls = GradStorage.decodeStringArray(rawCustomRss);
+      }
+      const rawJobMajors: Object | undefined = rec['jobMajorKeywords'];
+      if (Array.isArray(rawJobMajors)) {
+        cfg.jobMajorKeywords = GradStorage.decodeStringArray(rawJobMajors);
+      }
+      if (typeof rec['jobMasterOnly'] === 'boolean') {
+        cfg.jobMasterOnly = rec['jobMasterOnly'] === true;
+      }
+      const rawGossipKw: Object | undefined = rec['gossipKeywords'];
+      if (Array.isArray(rawGossipKw) && (rawGossipKw as Object[]).length > 0) {
+        cfg.gossipKeywords = GradStorage.decodeStringArray(rawGossipKw);
       }
       return cfg;
     } catch (_) {
@@ -466,7 +484,96 @@ export class GradStorage {
   }
 
   async loadMarketItems(): Promise<MarketIntelItem[]> {
-    const raw: string = await this.readString(KEY_MARKET_ITEMS);
+    return this.loadIntelListByKey(KEY_MARKET_ITEMS, 'realtime');
+  }
+
+  async saveMarketItems(items: MarketIntelItem[]): Promise<void> {
+    await this.writeString(KEY_MARKET_ITEMS, JSON.stringify(items));
+  }
+
+  async loadMarketMeta(): Promise<MarketFeedMeta> {
+    return this.loadMetaByKey(KEY_MARKET_META);
+  }
+
+  async saveMarketMeta(meta: MarketFeedMeta): Promise<void> {
+    await this.writeString(KEY_MARKET_META, JSON.stringify(meta));
+  }
+
+  // ==================== 专栏 2：哈工大研究生就业缓存 ====================
+
+  async loadJobItems(): Promise<HitJobItem[]> {
+    const raw: string = await this.readString(KEY_JOB_ITEMS);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      return arr.map((o: Object): HitJobItem => {
+        const rec: Record<string, Object> = o as Record<string, Object>;
+        const item: HitJobItem = new HitJobItem();
+        item.id = String(rec['id'] ?? '');
+        item.kind = String(rec['kind'] ?? 'recruit');
+        item.title = String(rec['title'] ?? '');
+        item.company = String(rec['company'] ?? '');
+        item.orgType = String(rec['orgType'] ?? '');
+        item.industry = String(rec['industry'] ?? '');
+        item.location = String(rec['location'] ?? '');
+        item.publishDate = String(rec['publishDate'] ?? '');
+        item.eventDate = String(rec['eventDate'] ?? '');
+        item.eventTime = String(rec['eventTime'] ?? '');
+        item.venue = String(rec['venue'] ?? '');
+        item.campus = String(rec['campus'] ?? '');
+        item.url = String(rec['url'] ?? '');
+        item.sourceName = String(rec['sourceName'] ?? '哈工大就业网');
+        item.isDefense = rec['isDefense'] === true;
+        item.isCentralSoe = rec['isCentralSoe'] === true;
+        item.isFortune500 = rec['isFortune500'] === true;
+        item.matchedMajors = GradStorage.decodeStringArray(rec['matchedMajors']);
+        item.summary = String(rec['summary'] ?? '');
+        item.favorite = rec['favorite'] === true;
+        item.createdAt = Number(rec['createdAt'] ?? Date.now());
+        return item;
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async saveJobItems(items: HitJobItem[]): Promise<void> {
+    await this.writeString(KEY_JOB_ITEMS, JSON.stringify(items));
+  }
+
+  async loadJobMeta(): Promise<MarketFeedMeta> {
+    return this.loadMetaByKey(KEY_JOB_META);
+  }
+
+  async saveJobMeta(meta: MarketFeedMeta): Promise<void> {
+    await this.writeString(KEY_JOB_META, JSON.stringify(meta));
+  }
+
+  // ==================== 专栏 3：校园吃瓜缓存 ====================
+
+  async loadGossipItems(): Promise<MarketIntelItem[]> {
+    return this.loadIntelListByKey(KEY_GOSSIP_ITEMS, 'gossip');
+  }
+
+  async saveGossipItems(items: MarketIntelItem[]): Promise<void> {
+    await this.writeString(KEY_GOSSIP_ITEMS, JSON.stringify(items));
+  }
+
+  async loadGossipMeta(): Promise<MarketFeedMeta> {
+    return this.loadMetaByKey(KEY_GOSSIP_META);
+  }
+
+  async saveGossipMeta(meta: MarketFeedMeta): Promise<void> {
+    await this.writeString(KEY_GOSSIP_META, JSON.stringify(meta));
+  }
+
+  private async loadIntelListByKey(key: string, defaultChannel: string): Promise<MarketIntelItem[]> {
+    const raw: string = await this.readString(key);
     if (raw.length === 0) {
       return [];
     }
@@ -479,16 +586,18 @@ export class GradStorage {
         const rec: Record<string, Object> = o as Record<string, Object>;
         const item: MarketIntelItem = new MarketIntelItem();
         item.id = String(rec['id'] ?? '');
+        item.channel = String(rec['channel'] ?? defaultChannel);
         item.category = String(rec['category'] ?? 'other');
         item.title = String(rec['title'] ?? '');
         item.summary = String(rec['summary'] ?? '');
         item.highlights = GradStorage.decodeStringArray(rec['highlights']);
         item.tags = GradStorage.decodeStringArray(rec['tags']);
-        item.sourceName = String(rec['sourceName'] ?? '校园集市');
+        item.sourceName = String(rec['sourceName'] ?? '公开情报源');
         item.sourceUrl = String(rec['sourceUrl'] ?? '');
         item.publishedAt = String(rec['publishedAt'] ?? '');
         item.heatScore = Number(rec['heatScore'] ?? 60);
         item.favorite = rec['favorite'] === true;
+        item.aiSummarized = rec['aiSummarized'] === true;
         item.createdAt = Number(rec['createdAt'] ?? Date.now());
         return item;
       });
@@ -497,13 +606,9 @@ export class GradStorage {
     }
   }
 
-  async saveMarketItems(items: MarketIntelItem[]): Promise<void> {
-    await this.writeString(KEY_MARKET_ITEMS, JSON.stringify(items));
-  }
-
-  async loadMarketMeta(): Promise<MarketFeedMeta> {
+  private async loadMetaByKey(key: string): Promise<MarketFeedMeta> {
     const meta: MarketFeedMeta = new MarketFeedMeta();
-    const raw: string = await this.readString(KEY_MARKET_META);
+    const raw: string = await this.readString(key);
     if (raw.length === 0) {
       return meta;
     }
@@ -512,14 +617,11 @@ export class GradStorage {
       meta.digestSummary = String(rec['digestSummary'] ?? '');
       meta.updatedAt = Number(rec['updatedAt'] ?? 0);
       meta.sourceLabel = String(rec['sourceLabel'] ?? '');
+      meta.totalFetched = Number(rec['totalFetched'] ?? 0);
       return meta;
     } catch (_) {
       return meta;
     }
-  }
-
-  async saveMarketMeta(meta: MarketFeedMeta): Promise<void> {
-    await this.writeString(KEY_MARKET_META, JSON.stringify(meta));
   }
 
   private static decodeStringArray(raw: Object | undefined): string[] {

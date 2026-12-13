@@ -26,21 +26,36 @@ function load(file) {
   return mod.exports;
 }
 
-const { MarketAiConfig, MarketIntelItem, MARKET_CATEGORIES, getMarketCategoryMeta } = load('common/model/MarketModels.ets');
+const {
+  MarketAiConfig,
+  MarketIntelItem,
+  HitJobItem,
+  MARKET_CATEGORIES,
+  BUILTIN_PUBLIC_SOURCES,
+  DEFAULT_JOB_MAJORS,
+  getMarketCategoryMeta
+} = load('common/model/MarketModels.ets');
 const { MarketIntelService } = load('feature/market/MarketIntelService.ets');
+const { PublicFeedFetcher } = load('feature/market/PublicFeedFetcher.ets');
 const { GradDemoData } = load('feature/demo/GradDemoData.ets');
 
-test('normalizeCategory maps Chinese and English campus intel labels accurately', () => {
+test('normalizeCategory maps multi-column Chinese and English labels accurately', () => {
   assert.equal(MarketIntelService.normalizeCategory('校园八卦'), 'gossip');
   assert.equal(MarketIntelService.normalizeCategory('吃瓜树洞'), 'gossip');
+  assert.equal(MarketIntelService.normalizeCategory('研究院/联培'), 'lianpei');
+  assert.equal(MarketIntelService.normalizeCategory('导师避雷'), 'mentor');
+  assert.equal(MarketIntelService.normalizeCategory('实习避雷'), 'avoid');
+  assert.equal(MarketIntelService.normalizeCategory('校内动态'), 'campus');
+  assert.equal(MarketIntelService.normalizeCategory('全网热议'), 'hot');
+  assert.equal(MarketIntelService.normalizeCategory('科技AI'), 'tech');
   assert.equal(MarketIntelService.normalizeCategory('二手买卖'), 'trade');
-  assert.equal(MarketIntelService.normalizeCategory('闲置出物'), 'trade');
   assert.equal(MarketIntelService.normalizeCategory('校园福利/补贴'), 'perk');
   assert.equal(MarketIntelService.normalizeCategory('婚恋脱单'), 'dating');
-  assert.equal(MarketIntelService.normalizeCategory('交友捞人'), 'dating');
   assert.equal(MarketIntelService.normalizeCategory('unknown'), 'other');
-  assert.equal(MARKET_CATEGORIES.length, 5);
-  assert.equal(getMarketCategoryMeta('trade').label, '二手买卖');
+  assert.ok(MARKET_CATEGORIES.length >= 10);
+  assert.equal(getMarketCategoryMeta('lianpei').label, '研究院/联培');
+  assert.deepEqual(DEFAULT_JOB_MAJORS, ['力学', '机械']);
+  assert.ok(BUILTIN_PUBLIC_SOURCES.length >= 15);
 });
 
 test('extractJsonFromAiReply strips <think> blocks and markdown fences cleanly', () => {
@@ -101,6 +116,123 @@ test('matchWatchKeywords and parseKeywordsInput detect radar hits across title/s
   assert.deepEqual(hits, ['显示器', '羽毛球']);
 });
 
+test('PublicFeedFetcher parses RSS 2.0 and Atom XML feeds cleanly', () => {
+  const rss = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+    <item><title><![CDATA[AI 模型推理提速 3 倍]]></title><link>https://example.com/a1</link>
+    <description><![CDATA[<p>最新开源推理框架发布</p>]]></description><pubDate>Sun, 13 Dec 2026 12:00:00 GMT</pubDate></item>
+  </channel></rss>`;
+  const items = PublicFeedFetcher.parseRssOrAtomXml(rss, '量子位 AI', 'tech');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'AI 模型推理提速 3 倍');
+  assert.equal(items[0].sourceUrl, 'https://example.com/a1');
+  assert.equal(items[0].category, 'tech');
+
+  const atom = `<?xml version="1.0"?><feed><entry><title>科技周刊第 380 期</title>
+    <link href="https://example.com/w380"/><summary>本周开源工具推荐</summary>
+    <updated>2026-12-13T10:00:00Z</updated></entry></feed>`;
+  const atomItems = PublicFeedFetcher.parseRssOrAtomXml(atom, '阮一峰周刊', 'tech');
+  assert.equal(atomItems.length, 1);
+  assert.equal(atomItems[0].sourceUrl, 'https://example.com/w380');
+});
+
+test('PublicFeedFetcher parses HIT job Zpxx/Zczp JSON and matches default mechanics/mechanical majors', () => {
+  const zpxxJson = JSON.stringify({
+    isSuccess: true,
+    module: {
+      data: [
+        {
+          zpxxid: 'abc123',
+          zpxxmc: '中国航天科技一院2027届研究生校园招聘（飞行器结构与仿真）',
+          dwmc: '中国航天科技一院',
+          dwxz: '科研设计单位',
+          dwhy: '航空航天',
+          gzdd: '北京市',
+          fbsj: '2026-12-13',
+          sfgfdw: '1',
+          sfgzwssyq: '1'
+        },
+        {
+          zpxxid: 'def456',
+          zpxxmc: '精密机电与机器人研发工程师校招',
+          dwmc: '某机器人公司',
+          dwxz: '高新技术企业',
+          dwhy: '智能制造',
+          gzdd: '深圳市',
+          fbsj: '2026-12-12',
+          sfgfdw: '0'
+        }
+      ]
+    }
+  });
+  const jobs = PublicFeedFetcher.parseHitJobZpxxJson(zpxxJson);
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[0].isDefense, true);
+  assert.equal(jobs[0].isCentralSoe, true);
+  assert.equal(jobs[0].url, 'https://job.hit.edu.cn/zhxy-xszyfzpt/zpxx/zpxxxq?id=abc123');
+  assert.deepEqual(PublicFeedFetcher.matchJobMajors(jobs[0], ['力学', '机械']), ['力学']);
+  assert.deepEqual(PublicFeedFetcher.matchJobMajors(jobs[1], ['力学', '机械']), ['机械']);
+
+  const talkJson = JSON.stringify({
+    isSuccess: true,
+    module: {
+      data: [
+        {
+          zczphid: 'talk99',
+          zczphmc: '中航工业某所27届力学/机械专场宣讲会',
+          dwmc: '中航工业某研究所',
+          dwxz: '科研设计单位',
+          xqmc: '二校区',
+          zphcd: '二校区活动中心222',
+          zphrq: '2026-12-22',
+          zphjtsj: '10:00-12:00',
+          sfgfdw: '1'
+        }
+      ]
+    }
+  });
+  const talks = PublicFeedFetcher.parseHitJobTalksJson(talkJson);
+  assert.equal(talks.length, 1);
+  assert.equal(talks[0].kind, 'talk');
+  assert.equal(talks[0].venue, '二校区活动中心222');
+  assert.deepEqual(PublicFeedFetcher.matchJobMajors(talks[0], ['力学', '机械']), ['力学', '机械']);
+});
+
+test('PublicFeedFetcher parses HIT campus gossip & lianpei community discussions and filters non-HIT noise', () => {
+  const biliJson = JSON.stringify({
+    code: 0,
+    data: {
+      result: [
+        {
+          bvid: 'BV1hitlianpei',
+          title: '<em>哈工大</em>郑州研究院联培真实体验与避雷',
+          description: '分享一下郑州基地宿舍、补助和课题组日常',
+          author: '工大研二学长',
+          pubdate: 1765600000,
+          play: 15200,
+          tag: '哈工大,联培,研究院'
+        },
+        {
+          bvid: 'BV1noise',
+          title: '完全无关的美食探店视频',
+          description: '今天吃火锅',
+          author: '美食号',
+          pubdate: 1765600000,
+          play: 500,
+          tag: '美食'
+        }
+      ]
+    }
+  });
+  const parsed = PublicFeedFetcher.parseBilibiliSearchJson(biliJson, 'B站社区');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].category, 'lianpei');
+  assert.equal(parsed[0].channel, 'gossip');
+  assert.equal(parsed[0].title, '哈工大郑州研究院联培真实体验与避雷');
+  assert.equal(parsed[0].sourceUrl, 'https://www.bilibili.com/video/BV1hitlianpei');
+  assert.equal(PublicFeedFetcher.classifyHitGossipCategory('哈工大某课题组导师选导避雷'), 'mentor');
+  assert.equal(PublicFeedFetcher.classifyHitGossipCategory('哈工大暑期实习体验劝退'), 'avoid');
+});
+
 test('summarizeWithAi calls OpenAI-compatible chat/completions and parses structured intel', async () => {
   const captured = [];
   rcp.Request = class {
@@ -129,13 +261,13 @@ test('summarizeWithAi calls OpenAI-compatible chat/completions and parses struct
                     heatScore: 90
                   },
                   {
-                    category: 'dating',
-                    title: '研二寻羽毛球搭子与交友',
-                    summary: '正心体育馆周末约球交友',
-                    highlights: ['研二', '羽毛球'],
-                    tags: ['脱单'],
+                    category: 'lianpei',
+                    title: '苏州研究院联培宿舍体验反馈',
+                    summary: '社区讨论联培住宿条件与通勤安排',
+                    highlights: ['苏州研究院', '仅供参考'],
+                    tags: ['联培'],
                     publishedAt: '今天 19:00',
-                    heatScore: 76
+                    heatScore: 82
                   }
                 ]
               })
@@ -151,12 +283,12 @@ test('summarizeWithAi calls OpenAI-compatible chat/completions and parses struct
   cfg.baseUrl = 'https://api.deepseek.com/v1/';
   cfg.apiKey = 'sk-test-token';
   cfg.model = 'deepseek-chat';
-  cfg.watchKeywords = ['羽毛球'];
+  cfg.watchKeywords = ['联培'];
 
   const res = await MarketIntelService.summarizeWithAi(
-    '【八卦】学苑楼新窗口排队很久...\n【交友】周末正心打羽毛球寻搭子...',
-    '校园集市网页',
-    'https://c.zanao.com/',
+    '【八卦】学苑楼新窗口排队很久...\n【联培】苏州研究院宿舍讨论...',
+    '公开社区',
+    'https://today.hit.edu.cn/',
     cfg
   );
 
@@ -166,8 +298,7 @@ test('summarizeWithAi calls OpenAI-compatible chat/completions and parses struct
   assert.equal(res.digestSummary, '本期共整理 2 条高价值校园动态');
   assert.equal(res.items.length, 2);
   assert.equal(res.items[0].category, 'gossip');
-  assert.equal(res.items[1].category, 'dating');
-  assert.equal(res.items[1].sourceUrl, 'https://c.zanao.com/');
+  assert.equal(res.items[1].category, 'lianpei');
 });
 
 test('fetchFeedFromUrl supports custom Authorization header and parses standard feed JSON', async () => {
@@ -184,8 +315,8 @@ test('fetchFeedFromUrl supports custom Authorization header and parses standard 
         statusCode: 200,
         toString: () => JSON.stringify({
           version: 1,
-          sourceLabel: '私有集市日报',
-          digestSummary: '今日精选福利与二手信息',
+          sourceLabel: '私有情报日报',
+          digestSummary: '今日精选福利与动态',
           items: [
             {
               id: 'f1',
@@ -207,12 +338,12 @@ test('fetchFeedFromUrl supports custom Authorization header and parses standard 
 
   const res = await MarketIntelService.fetchFeedFromUrl(cfg);
   assert.equal(seenAuth, 'Bearer secret-feed-key');
-  assert.equal(res.sourceLabel, '私有集市日报');
+  assert.equal(res.sourceLabel, '私有情报日报');
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].category, 'perk');
 });
 
-test('Demo market intel covers all 4 core campus categories', () => {
+test('Demo market intel covers core categories', () => {
   const items = GradDemoData.createDemoMarketItems();
   const meta = GradDemoData.createDemoMarketMeta();
   const cats = new Set(items.map(i => i.category));

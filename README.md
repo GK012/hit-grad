@@ -5,8 +5,8 @@
 <h1 align="center">工大研助手 · HIT Grad</h1>
 
 <p align="center">
-  <b>哈尔滨工业大学（本部）研究生专属 HarmonyOS NEXT 原生客户端（内置校园集市 AI 情报看板）</b><br>
-  <b>A lightweight, native HarmonyOS NEXT (ArkTS / ArkUI) companion app tailored exclusively for Harbin Institute of Technology (Main Campus) graduate students — now featuring a Campus Market AI Intel Hub.</b>
+  <b>哈尔滨工业大学（本部）研究生专属 HarmonyOS NEXT 原生客户端（内置三专栏 AI 情报与就业看板）</b><br>
+  <b>A lightweight, native HarmonyOS NEXT (ArkTS / ArkUI) companion app tailored exclusively for Harbin Institute of Technology (Main Campus) graduate students — featuring a 3-column AI Realtime Intel, HIT Graduate Jobs, and Campus Sentiment Hub.</b>
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 | :--- | :--- |
 | **今日（Today）** | 自动计算当前教学周，首页 Hero 卡片展示正在进行/下一节课程倒计时，按时间轴列出今日全部课程，并集成近期考试与科研/课程待办快捷勾选。 |
 | **课表（Timetable）** | 内置哈工大本部研究生官方 12 节作息（`08:00–22:30`），7×12 周课表网格、周次切换、课程详情与删除、手动添加课程/课题组组会、一键教务导入。 |
-| **情报（Campus AI Intel）** | **v1.1.0 新增底部独立板块**！面向校园集市/论坛/社群的 AI 情报看板：自动去广告水帖并分类提炼为 **校园八卦 / 二手买卖 / 校园福利 / 婚恋交友 / 校园综合**；支持 **内置 ArkWeb 网页提取总结、剪贴板/群聊文本 AI 归纳、自定义标准 JSON 订阅源** 三大接入通道，以及关键词雷达高亮置顶与离线收藏。 |
+| **情报（3-Column AI Intel）** | **底部独立三专栏看板**：① **AI 实时**（校内官网 + B站/百度/头条/澎湃/知乎热榜 + IT之家/量子位/少数派/掘金等 18 个公开源与自定义 RSS 并发抓取，支持无 Key 看实时流与一键 AI 精编）；② **哈工大就业**（直连 `job.hit.edu.cn` 招聘信息/专场宣讲/公告 + 今日哈工大招聘栏，默认适配 **力学 / 机械** 研究生并支持自由增删专业关键词）；③ **校园吃瓜**（公开社区哈工大吐槽、导师科研、实习避雷与异地研究院/联培舆论实时检索，仅供参考）。 |
 | **本部研究生教务同步** | 专为本部研究生设计的**三步自动登录与双系统会话机制**：统一认证 → 研究生管理系统 (`yjsgl`) 校验 → 同 ArkWeb 自动预桥接研究生课程系统 (`gcourse`)；原生直连失败时自动切入页内网页通道直采课表与成绩。 |
 | **成绩与绩点（Grades）** | 查询本部研究生已公布成绩，自动按学期筛选，统计已修学分、加权均分与 4.0 制参考 GPA，并支持离线本地缓存。 |
 | **科研待办与考试（Tasks & Exams）** | 分类管理科研/组会/论文/作业/考试待办；手动登记学院/研究生院通知的考试时间、地点与座位号。 |
@@ -41,23 +41,22 @@
 
 ---
 
-### ✨ 校园集市 AI 情报板块（Campus Market AI Intel）
+### ✨ 三专栏「工大情报」板块（AI 实时 · 哈工大就业 · 校园吃瓜）
 
-为兼顾**开箱实用性**与**开源合规安全**（不在公开仓库硬编码第三方平台的破解脚本或任何个人凭证），「情报」板块采用 **纯端侧 BYOK + 标准 JSON 协议可插拔架构**：
+为兼顾**高实时性**与**开源合规安全**（全部内置数据源均为免登录公开网页、官方公开 JSON 接口或标准 RSS/Atom，不绕过任何平台登录/访问控制，不硬编码个人密钥），「情报」板块升级为三大独立专栏：
 
-1. **五大智能分类 + AI 每日简报**
-   - **校园八卦 (`gossip`)**：热议事件、吃瓜讨论、避雷吐槽
-   - **二手买卖 (`trade`)**：闲置出物、求购、转租拼单（自动提取价格、校区、成色到要点标签）
-   - **校园福利 (`perk`)**：免费福利、补助、讲座打卡、兼职实习（自动提取截止时间与条件）
-   - **婚恋交友 (`dating`)**：脱单征友、搭子招募（自动提取年级、性别、关键要求）
-   - **校园综合 (`other`)**：失物招领、选课攻略、求助信息
-2. **三大灵活数据接入方式**
-   - **内置 ArkWeb 网页提取**（`MarketWebCapturePage`）：应用内打开校园集市网页版（默认 `https://c.zanao.com/`，可自由输入任意校园论坛/公告网址），用户自行登录后点击底部 **「AI 总结当前页」**，仅提取当前屏幕可见正文交给本机配置的 AI 模型分类整理。
-   - **粘贴文本 AI 归纳**：内置鸿蒙零权限安全控件 `PasteButton`，从微信校园集市小程序、QQ 群或微信群复制一段帖子文本，一键 AI 去噪拆分并归档。
-   - **自定义标准 JSON 订阅源**：配合仓库附带的零依赖汇总脚本 [scripts/market-summarizer.mjs](scripts/market-summarizer.mjs) 在个人电脑/云服务器/CF Worker 定时产出标准 JSON，填入订阅源 URL 与可选 `Authorization` 头即可一键刷新日报（协议详见 [docs/MARKET_FEED_SPEC.md](docs/MARKET_FEED_SPEC.md)）。
-3. **自带模型密钥（BYOK）与关键词雷达**
-   - 内置 **DeepSeek / 通义千问（百炼） / 硅基流动 / Gemini（兼容） / OpenAI** 快捷模板，API Key 仅保存在本机 `Preferences`，绝不上传至任何中转服务器。
-   - 支持配置关注关键词（如 `显示器, 自行车, 补贴, 羽毛球`），命中情报自动高亮置顶。
+1. **专栏一：AI 实时信息（校内 + 校外多公开源）**
+   - **校内公开源**：今日哈工大（公告公示 / 新闻快讯）、哈工大研究生院官网、哈工大新闻网。
+   - **校外实时热点与社区**：B站热门榜、百度实时热搜、今日头条热榜、澎湃热榜、知乎日报，以及 IT之家、量子位 AI、少数派、稀土掘金、OSCHINA、小众软件、爱范儿、博客园、阮一峰周刊等标准 RSS，并支持添加**任意自定义公开 RSS/Atom 链接**。
+   - **两段式体验**：不填 API Key 也能 1～2 秒并发拉取最新实时流；填入本机 API Key 与 Model ID 后可一键 **「AI 深度提炼」** 跨源去噪并生成今日简报。
+2. **专栏二：哈工大就业（研究生专属 · 默认力学 / 机械）**
+   - 直连 **哈工大就业信息网（`job.hit.edu.cn`）** 公开招聘信息、专场宣讲会日程、就业中心公告，以及 **今日哈工大** 就业实习/公开招聘栏目。
+   - **默认激活 `力学` / `机械` 专业筛选**（内置力学/机械/航天/CAE/仿真/科研院所关联词识别），支持一键勾选备选专业胶囊或输入任意自定义专业/意向词实时检索，自动标出 **国防重点 / 央企 / 专场宣讲时间场地**，并支持一键生成 **AI 就业简报**。
+3. **专栏三：校园吃瓜（公开舆论汇总 · 仅供参考）**
+   - 实时检索 B站、CSDN、稀土掘金等公开社区中涉及 **哈工大** 的学生吐槽、导师/课题组讨论、生活动态、实习/秋招避雷以及 **异地研究院（郑州/重庆/苏州/深圳等）与联培动态**，支持定向话题全网再搜、AI 风向汇总与剪贴板粘贴补充（明确标注公开舆论汇总、不保证准确性）。
+4. **外置 Model ID + 自带密钥（BYOK）与辅助导入**
+   - 内置 **DeepSeek / 通义千问（百炼） / 硅基流动 / 火山方舟 / Gemini（兼容） / OpenAI** 预设，**Model ID 与 API Key 同时外置**，选厂商自动填充也支持随时清空改成任意自定义模型/中转接入点；所有配置仅保存在本机 `Preferences`。
+   - 保留 **公开网页提取（`MarketWebCapturePage`）**、**鸿蒙零权限 `PasteButton` 粘贴总结** 与 **自定义标准 JSON 订阅源**（[scripts/market-summarizer.mjs](scripts/market-summarizer.mjs) / [docs/MARKET_FEED_SPEC.md](docs/MARKET_FEED_SPEC.md)）。
 
 ---
 
@@ -89,7 +88,7 @@
   1. 克隆仓库并在 DevEco Studio 中打开根目录。
   2. 打开 `File -> Project Structure -> Signing Configs`，勾选 **Automatically generate signature** 登录华为账号完成本机自动签名。
   3. 连接鸿蒙真机（开启开发者模式与 USB 调试），点击 **Run** 安装，或运行根目录 [install_and_run.bat](install_and_run.bat)。
-- **运行全部纯逻辑单元测试（18/18 通过）**：
+- **运行全部纯逻辑单元测试（22/22 通过）**：
   ```powershell
   $env:NODE_PATH = "<DevEco Studio>\plugins\codelinter\node_modules"
   node --test scripts/grad-eas.test.cjs scripts/market-intel.test.cjs
@@ -109,13 +108,11 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Intel` / `Acad
 
 - **Today Dashboard**: Displays the active teaching week, a live hero countdown for ongoing/upcoming classes, a chronological daily class timeline, upcoming exam highlights, and quick checkboxes for research/coursework tasks.
 - **Weekly Timetable (12-Period Graduate Schedule)**: Native 7×12 weekly timetable grid aligned with HIT Main Campus graduate bell times (`08:00–22:30`), week navigation, course detail/deletion, manual course/group-meeting entry, and one-tap EAS import.
-- **Campus Market AI Intel Hub (`v1.1.0` New Tab)**:
-  - **AI-Structured Categories**: Automatically filters ads/spam and classifies campus posts into **Campus Gossip (`gossip`)**, **Second-hand Trade (`trade`)**, **Campus Perks (`perk`)**, **Dating & Social (`dating`)**, and **General (`other`)**, extracting prices, campus locations, deadlines, and conditions into scannable highlight chips.
-  - **Three Pluggable Ingestion Channels**:
-    1. **In-App ArkWeb Capture (`MarketWebCapturePage`)**: Browse and sign into campus market/forum pages yourself (defaults to `https://c.zanao.com/`, customizable to any URL), then tap **"AI Summarize Current Page"** to summarize visible rendered text locally.
-    2. **Paste & Summarize**: Uses HarmonyOS's zero-permission `PasteButton` security component to import copied text from WeChat mini-programs, QQ groups, or WeChat groups and turn them into structured cards.
-    3. **Custom JSON Feed URL**: Subscribe to a private standardized JSON digest feed (with optional `Authorization` header), generated via the bundled zero-dependency script [scripts/market-summarizer.mjs](scripts/market-summarizer.mjs). Full schema in [docs/MARKET_FEED_SPEC.md](docs/MARKET_FEED_SPEC.md).
-  - **BYOK AI Configuration & Keyword Radar**: Built-in presets for **DeepSeek, Qwen (DashScope), SiliconFlow, Gemini (OpenAI-compatible), and OpenAI**. All keys stay strictly on-device in HarmonyOS `Preferences`. Watch keywords automatically highlight and pin matching cards.
+- **3-Column AI Intel Hub (`AI Realtime` · `HIT Jobs` · `Campus Gossip`)**:
+  - **Column 1 — AI Realtime Multi-Source Feed**: Concurrently fetches 18+ login-free public sources across HIT campus sites (`today.hit.edu.cn`, `hitgs.hit.edu.cn`, `news.hit.edu.cn`), Chinese real-time hot boards (Bilibili, Baidu, Toutiao, ThePaper, Zhihu Daily), and tech/community RSS feeds (ITHome, QbitAI, Sspai, Juejin, OSChina, Appinn, etc.), plus user-added custom RSS/Atom URLs. Works immediately without an API key, and unlocks one-tap cross-source AI deduplication & digest generation once a BYOK key + Model ID are configured.
+  - **Column 2 — HIT Graduate Employment (`job.hit.edu.cn` + Today HIT)**: Fetches live official HIT campus recruitment postings, upcoming campus talks (with campus/room/time), and career notices. Defaults to **Mechanics (`力学`) & Mechanical Engineering (`机械`)** with synonym expansion (`CAE/仿真/航天/机器人/科研院所`), supports custom major keywords, master's-priority filtering, defense/SOE badges, and AI job briefings.
+  - **Column 3 — Campus Sentiment & Gossip (Public Community Aggregator, For Reference Only)**: Aggregates live public community discussions (Bilibili / CSDN / Juejin) about HIT student complaints, advisor/lab reviews, internship/offer warnings, campus life, and satellite research institutes & joint-training bases (`郑州/重庆/苏州研究院`, `联培`), with targeted search and optional AI synthesis.
+  - **BYOK AI with Surfaced Model ID**: Presets for **DeepSeek, Qwen (DashScope), SiliconFlow, Volcengine Ark, Gemini (compatible), and OpenAI** with directly editable **Model ID** and **API Key** stored strictly on-device. Also supports **In-App Public Web Capture**, **Zero-Permission `PasteButton` Summarize**, and **Custom JSON Feeds** ([docs/MARKET_FEED_SPEC.md](docs/MARKET_FEED_SPEC.md)).
 - **Fixed Dual-System Graduate Auth & Timetable Sync**:
   - Automatic 3-step ArkWeb login pipeline (`i.hit.edu.cn` → `yjsgl` verification → pre-bridging `gcourse` in the same WebView) with built-in ArkWeb direct-fetch fallback when the VPN gateway requires a browser verification hop.
 - **Grades & GPA Calculator**: Fetches published graduate grades from `gcourse`, supports per-term filtering, calculates total credits, weighted average score, and 4.0-scale reference GPA, with offline caching.
@@ -151,7 +148,9 @@ HIT_Grad/
 │   │   │   ├── calendar/GradCalendarService.ets  # HarmonyOS CalendarKit sync
 │   │   │   ├── campus/GradNoticeService.ets      # HITGS / Today HIT notices & graduate portals
 │   │   │   ├── demo/GradDemoData.ets             # Offline demo timetable, grades & sample intel
-│   │   │   └── market/MarketIntelService.ets     # OpenAI-compatible summarizer, JSON feed & Web capture
+│   │   │   └── market/
+│   │   │   │       ├── MarketIntelService.ets    # OpenAI-compatible summarizer, JSON feed & Web capture
+│   │   │   │       └── PublicFeedFetcher.ets     # Multi-source RSS/JSON/HIT Jobs/Community public fetcher
 │   │   └── pages/                                # Home (5 tabs), Login, Import, Grades, Tasks, Notices,
 │   │                                             # Browser, MarketWebCapturePage, MarketSettingsPage, Privacy, About
 │   └── resources/base/profile/network_config.json
@@ -162,8 +161,8 @@ HIT_Grad/
 ├── releases/
 │   └── HIT_Grad-1.1.0-unsigned.hap   # Prebuilt Release unsigned HAP for HarmonyOS NEXT
 ├── scripts/
-│   ├── grad-eas.test.cjs             # EAS / Grades / Demo / Compliance unit tests (11 passing)
-│   ├── market-intel.test.cjs         # Campus Intel AI / Feed / Radar unit tests (7 passing)
+│   ├── grad-eas.test.cjs             # EAS / Grades / Demo / Compliance unit tests (12 passing)
+│   ├── market-intel.test.cjs         # 3-column Public Feed / HIT Jobs / Gossip / AI unit tests (10 passing)
 │   └── market-summarizer.mjs         # Zero-dependency Node.js 18+ companion JSON feed generator
 ├── install_and_run.bat               # Windows one-click build & hdc install script
 └── build-profile.json5
@@ -176,7 +175,7 @@ HIT_Grad/
   1. Open the repository root in **DevEco Studio 5.0+** (HarmonyOS NEXT SDK `26.0.0`, compatible `6.1.0(23)`).
   2. Configure automatic signing under `File → Project Structure → Signing Configs` (`Automatically generate signature`).
   3. Connect a HarmonyOS device with USB debugging enabled and click **Run** (or run `install_and_run.bat`).
-  4. Run unit tests (`18/18 passing`):
+  4. Run unit tests (`22/22 passing`):
      ```powershell
      $env:NODE_PATH = "<DevEco Studio>\plugins\codelinter\node_modules"
      node --test scripts/grad-eas.test.cjs scripts/market-intel.test.cjs
