@@ -7,7 +7,7 @@
 ## 一、上架前准备清单
 
 - [ ] 已注册并实名认证 **华为开发者联盟账号**（个人开发者即可）
-- [ ] 已在 AppGallery Connect 创建 HarmonyOS 应用（包名：`cn.hit.gradassistant`）
+- [ ] 已在 AppGallery Connect 创建 HarmonyOS 应用（包名：`com.gongz.hitgrad`）
 - [ ] 已托管公开可访问的《隐私政策》链接（可直接开启 GitHub Pages 托管本仓库 `docs/privacy-policy.html`，或粘贴内容至 **华为协议托管服务**）
 - [ ] 已完成 **工信部移动互联网应用程序（App）备案**，并将备案号填入 `entry/src/main/ets/common/compliance/ComplianceContent.ets` 的 `ICP_FILING_NUMBER`
 - [ ] 已配置正式发布签名（`.p12` / `.cer` / `.p7b`）并打包出已签名 `.app` 文件
@@ -45,7 +45,7 @@
 | 字段 | 推荐填写内容 |
 | :--- | :--- |
 | **应用名称** | `工大研助手` |
-| **应用包名** | `cn.hit.gradassistant` |
+| **应用包名** | `com.gongz.hitgrad` |
 | **一句话简介** | `哈工大本部研究生专属课表、成绩与科研待办工具` |
 | **应用分类** | `教育 -> 大学 / 校园工具`（或 `实用工具 -> 效率`） |
 | **商店图标** | 使用本仓库已生成的 `docs/store-assets/store_icon_512.png`（或 `store_icon_216.png`） |

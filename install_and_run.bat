@@ -54,6 +54,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-"%HDC_PATH%" shell aa start -a EntryAbility -b cn.hit.gradassistant
+"%HDC_PATH%" shell aa start -a EntryAbility -b com.gongz.hitgrad
 echo [完成] 安装并启动成功！
 pause

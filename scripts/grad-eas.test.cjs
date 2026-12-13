@@ -243,7 +243,7 @@ test('Demo mode never makes network requests and returns valid synthetic graduat
 });
 
 test('Compliance content includes unofficial disclaimer, privacy sections, and bundle id', () => {
-  assert.equal(ComplianceConfig.BUNDLE_NAME, 'cn.hit.gradassistant');
+  assert.equal(ComplianceConfig.BUNDLE_NAME, 'com.gongz.hitgrad');
   assert.ok(ComplianceContent.CONSENT_SUMMARY.includes('非官方'));
   assert.ok(ComplianceContent.PRIVACY_SECTIONS.length >= 5);
   assert.ok(ComplianceContent.USER_AGREEMENT_SECTIONS.length >= 3);

@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "cn.hit.gradassistant",
+    "bundleName": "com.gongz.hitgrad",
     "vendor": "hitgrad",
     "versionCode": 1000000,
     "versionName": "1.0.0",

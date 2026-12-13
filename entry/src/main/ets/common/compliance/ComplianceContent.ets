@@ -8,7 +8,7 @@
 export class ComplianceConfig {
   static readonly APP_NAME: string = '工大研助手';
   static readonly APP_VERSION: string = '1.0.0';
-  static readonly BUNDLE_NAME: string = 'cn.hit.gradassistant';
+  static readonly BUNDLE_NAME: string = 'com.gongz.hitgrad';
   static readonly DEVELOPER_NAME: string = '个人开发者（GK012）';
   static readonly CONTACT_EMAIL: string = '272921321+GK012@users.noreply.github.com';
   static readonly PRIVACY_URL: string = 'https://gk012.github.io/hit-grad/privacy-policy.html';
