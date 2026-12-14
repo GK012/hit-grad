@@ -112,15 +112,34 @@ export class GradNoticeService {
         continue;
       }
       seen.add(fullUrl);
-      const dateMatch: RegExpExecArray | null = /(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/.exec(block);
       const item: GradNoticeItem = new GradNoticeItem();
       item.title = title;
       item.url = fullUrl;
       item.source = '研究生院';
-      item.date = dateMatch !== null ? dateMatch[1].replace(/[/.]/g, '-') : '';
+      item.date = GradNoticeService.extractHitgsDate(fullUrl, block);
       out.push(item);
     }
     return out;
+  }
+
+  static extractHitgsDate(url: string, block: string): string {
+    const urlDate: RegExpExecArray | null = /\/(20\d{2})\/(\d{2})(\d{2})\//.exec(url);
+    if (urlDate !== null) {
+      return urlDate[1] + '-' + urlDate[2] + '-' + urlDate[3];
+    }
+    const stdDate: RegExpExecArray | null = /(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(block);
+    if (stdDate !== null) {
+      const m: string = stdDate[2].length === 1 ? '0' + stdDate[2] : stdDate[2];
+      const d: string = stdDate[3].length === 1 ? '0' + stdDate[3] : stdDate[3];
+      return stdDate[1] + '-' + m + '-' + d;
+    }
+    const ymMatch: RegExpExecArray | null = /news_days[^>]*>\s*(20\d{2}-\d{2})\s*</i.exec(block);
+    const dayMatch: RegExpExecArray | null = /news_year[^>]*>\s*(\d{1,2})\s*</i.exec(block);
+    if (ymMatch !== null && dayMatch !== null) {
+      const dd: string = dayMatch[1].length === 1 ? '0' + dayMatch[1] : dayMatch[1];
+      return ymMatch[1] + '-' + dd;
+    }
+    return '';
   }
 
   private static clean(raw: string): string {

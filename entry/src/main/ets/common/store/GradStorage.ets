@@ -16,7 +16,8 @@ import {
   HitJobItem,
   MarketAiConfig,
   MarketFeedMeta,
-  MarketIntelItem
+  MarketIntelItem,
+  sanitizeEnabledSourceIds
 } from '../model/MarketModels';
 import { DATA_REVISION_KEY } from '../theme/GradTheme';
 
@@ -29,12 +30,10 @@ const KEY_TASKS: string = 'grad_tasks_v1';
 const KEY_GRADES_CACHE: string = 'grad_grades_cache_v1';
 const KEY_PRIVACY_ACCEPTED: string = 'grad_privacy_accepted_v1';
 const KEY_MARKET_CONFIG: string = 'grad_market_config_v1';
-const KEY_MARKET_ITEMS: string = 'grad_market_items_v1';
-const KEY_MARKET_META: string = 'grad_market_meta_v1';
+const KEY_MARKET_ITEMS: string = 'grad_campus_notices_v2';
+const KEY_MARKET_META: string = 'grad_campus_meta_v2';
 const KEY_JOB_ITEMS: string = 'grad_job_items_v1';
 const KEY_JOB_META: string = 'grad_job_meta_v1';
-const KEY_GOSSIP_ITEMS: string = 'grad_gossip_items_v1';
-const KEY_GOSSIP_META: string = 'grad_gossip_meta_v1';
 
 interface KvPair {
   k: string;
@@ -456,7 +455,7 @@ export class GradStorage {
       }
       const rawSources: Object | undefined = rec['enabledSourceIds'];
       if (Array.isArray(rawSources)) {
-        cfg.enabledSourceIds = GradStorage.decodeStringArray(rawSources);
+        cfg.enabledSourceIds = sanitizeEnabledSourceIds(GradStorage.decodeStringArray(rawSources));
       }
       const rawCustomRss: Object | undefined = rec['customRssUrls'];
       if (Array.isArray(rawCustomRss)) {
@@ -469,9 +468,11 @@ export class GradStorage {
       if (typeof rec['jobMasterOnly'] === 'boolean') {
         cfg.jobMasterOnly = rec['jobMasterOnly'] === true;
       }
-      const rawGossipKw: Object | undefined = rec['gossipKeywords'];
-      if (Array.isArray(rawGossipKw) && (rawGossipKw as Object[]).length > 0) {
-        cfg.gossipKeywords = GradStorage.decodeStringArray(rawGossipKw);
+      if (typeof rec['hideRoutineNotices'] === 'boolean') {
+        cfg.hideRoutineNotices = rec['hideRoutineNotices'] === true;
+      }
+      if (typeof rec['enableAiSearch'] === 'boolean') {
+        cfg.enableAiSearch = rec['enableAiSearch'] === true;
       }
       return cfg;
     } catch (_) {
@@ -484,7 +485,7 @@ export class GradStorage {
   }
 
   async loadMarketItems(): Promise<MarketIntelItem[]> {
-    return this.loadIntelListByKey(KEY_MARKET_ITEMS, 'realtime');
+    return this.loadIntelListByKey(KEY_MARKET_ITEMS, 'campus');
   }
 
   async saveMarketItems(items: MarketIntelItem[]): Promise<void> {
@@ -554,24 +555,6 @@ export class GradStorage {
     await this.writeString(KEY_JOB_META, JSON.stringify(meta));
   }
 
-  // ==================== 专栏 3：校园吃瓜缓存 ====================
-
-  async loadGossipItems(): Promise<MarketIntelItem[]> {
-    return this.loadIntelListByKey(KEY_GOSSIP_ITEMS, 'gossip');
-  }
-
-  async saveGossipItems(items: MarketIntelItem[]): Promise<void> {
-    await this.writeString(KEY_GOSSIP_ITEMS, JSON.stringify(items));
-  }
-
-  async loadGossipMeta(): Promise<MarketFeedMeta> {
-    return this.loadMetaByKey(KEY_GOSSIP_META);
-  }
-
-  async saveGossipMeta(meta: MarketFeedMeta): Promise<void> {
-    await this.writeString(KEY_GOSSIP_META, JSON.stringify(meta));
-  }
-
   private async loadIntelListByKey(key: string, defaultChannel: string): Promise<MarketIntelItem[]> {
     const raw: string = await this.readString(key);
     if (raw.length === 0) {
@@ -587,16 +570,19 @@ export class GradStorage {
         const item: MarketIntelItem = new MarketIntelItem();
         item.id = String(rec['id'] ?? '');
         item.channel = String(rec['channel'] ?? defaultChannel);
-        item.category = String(rec['category'] ?? 'other');
+        item.category = String(rec['category'] ?? 'campus');
         item.title = String(rec['title'] ?? '');
         item.summary = String(rec['summary'] ?? '');
         item.highlights = GradStorage.decodeStringArray(rec['highlights']);
         item.tags = GradStorage.decodeStringArray(rec['tags']);
-        item.sourceName = String(rec['sourceName'] ?? '公开情报源');
+        item.sourceId = String(rec['sourceId'] ?? '');
+        item.sourceName = String(rec['sourceName'] ?? '今日哈工大');
+        item.sourceGroup = String(rec['sourceGroup'] ?? 'core');
         item.sourceUrl = String(rec['sourceUrl'] ?? '');
         item.publishedAt = String(rec['publishedAt'] ?? '');
-        item.heatScore = Number(rec['heatScore'] ?? 60);
+        item.heatScore = Number(rec['heatScore'] ?? 74);
         item.favorite = rec['favorite'] === true;
+        item.isRoutine = rec['isRoutine'] === true || item.category === 'routine';
         item.aiSummarized = rec['aiSummarized'] === true;
         item.createdAt = Number(rec['createdAt'] ?? Date.now());
         return item;

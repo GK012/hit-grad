@@ -1,10 +1,12 @@
 /**
- * PublicFeedFetcher.ets — 多公开源实时抓取引擎（三专栏共用）。
+ * PublicFeedFetcher.ets — 哈工大官方多源抓取、正文提取、站内精准检索与研究生就业引擎。
  *
- * 全部采用免登录公开网页、官方公开 JSON 接口与标准 RSS/Atom 订阅源：
- *  1. 专栏「AI 实时信息」：校内公开网（今日哈工大/研究生院/哈工大新闻网）+ 校外实时热榜（B站/百度/头条/澎湃/知乎日报）+ 科技社区 RSS + 自定义 RSS；
- *  2. 专栏「哈工大就业」：哈工大就业网（job.hit.edu.cn 招聘信息/专场宣讲/就业公告）+ 今日哈工大就业实习与公开招聘栏目，默认适配力学/机械研究生；
- *  3. 专栏「校园吃瓜」：公开社区（B站公开检索/CSDN/稀土掘金）中关于哈工大吐槽、导师避雷、生活动态、实习体验与异地研究院/联培动态的实时汇总（仅供参考）。
+ * 100% 面向哈尔滨工业大学官方免登录公开数据源：
+ *  1. 校内官方通知聚合：今日哈工大（多页）、研究生院及 8 大硕博专项分栏、研招网、后勤集团、图书馆、
+ *     全部 32 个学部学院官网 + 24 个职能部处/异地研究院官网（支持自由勾选与例行水贴自动折叠）；
+ *  2. 官方全站精准检索：直连 today.hit.edu.cn/search + 已抓取全校官方库 + 就业网定向搜索，
+ *     并自动抓取候选官方通知的完整正文进行二次重排与摘要切片（零 API Key 亦可用）；
+ *  3. 硕博就业专栏：直连 job.hit.edu.cn（招聘信息 / 专场宣讲 / 就业公告）+ 今日哈工大招聘栏，默认适配力学/机械。
  */
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -15,22 +17,26 @@ import {
   HitJobItem,
   MarketAiConfig,
   MarketIntelItem,
+  OfficialSearchCitation,
+  OfficialSearchResult,
   PublicSourceDef
 } from '../../common/model/MarketModels';
 import { GradNoticeService } from '../campus/GradNoticeService';
 
 const DOMAIN: number = 0x0000;
-const TAG: string = 'HITGradPublicFeed';
+const TAG: string = 'HITGradOfficialFeed';
 const DESKTOP_UA: string =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const JOB_BASE: string = 'https://job.hit.edu.cn';
 const TODAY_BASE: string = 'https://today.hit.edu.cn';
 const HIT_NEWS_BASE: string = 'https://news.hit.edu.cn';
+const MAX_CONCURRENT_SOURCES: number = 6;
 
 export class RealtimeFetchReport {
   items: MarketIntelItem[] = [];
   succeededSources: string[] = [];
   failedCount: number = 0;
+  routineCount: number = 0;
 }
 
 export class JobFetchReport {
@@ -39,143 +45,686 @@ export class JobFetchReport {
   failedCount: number = 0;
 }
 
+export class ArticleTextResult {
+  url: string = '';
+  title: string = '';
+  publishedAt: string = '';
+  plainText: string = '';
+}
+
 interface HttpResp {
   statusCode: number;
   body: string;
 }
 
+class ScoredSearchCandidate {
+  item: MarketIntelItem = new MarketIntelItem();
+  score: number = 0;
+  fullText: string = '';
+  snippet: string = '';
+}
+
 export class PublicFeedFetcher {
-  // ==================== 专栏 1：AI 实时信息（多公开源并发抓取） ====================
+  // ==================== 栏一：哈工大全部官方网站并发抓取（限流 6 并发） ====================
 
-  static async fetchRealtimePublicSources(config: MarketAiConfig): Promise<RealtimeFetchReport> {
+  static async fetchOfficialCampusSources(config: MarketAiConfig): Promise<RealtimeFetchReport> {
     const report: RealtimeFetchReport = new RealtimeFetchReport();
-    const tasks: Promise<MarketIntelItem[]>[] = [];
-    const labels: string[] = [];
-
+    const enabledDefs: PublicSourceDef[] = [];
     for (let i: number = 0; i < BUILTIN_PUBLIC_SOURCES.length; i++) {
       const def: PublicSourceDef = BUILTIN_PUBLIC_SOURCES[i];
-      if (!config.isSourceEnabled(def.id)) {
-        continue;
+      if (config.isSourceEnabled(def.id)) {
+        enabledDefs.push(def);
       }
-      labels.push(def.name);
-      tasks.push(PublicFeedFetcher.fetchSingleBuiltinSource(def));
     }
 
-    // 附加用户自定义公开 RSS/Atom 链接
+    const customUrls: string[] = [];
     for (let i: number = 0; i < config.customRssUrls.length; i++) {
-      const customUrl: string = config.customRssUrls[i].trim();
-      if (customUrl.startsWith('http://') || customUrl.startsWith('https://')) {
-        const host: string = PublicFeedFetcher.extractHost(customUrl);
-        labels.push('自定义源 · ' + host);
-        tasks.push(PublicFeedFetcher.fetchCustomRss(customUrl, host));
+      const u: string = config.customRssUrls[i].trim();
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        customUrls.push(u);
       }
     }
 
-    if (tasks.length === 0) {
-      return report;
-    }
-
-    const batches: MarketIntelItem[][] = await Promise.all(tasks);
-    const seen: Set<string> = new Set<string>();
     const all: MarketIntelItem[] = [];
+    const seen: Set<string> = new Set<string>();
 
-    for (let i: number = 0; i < batches.length; i++) {
-      const list: MarketIntelItem[] = batches[i];
-      if (list.length > 0) {
-        report.succeededSources.push(labels[i]);
-        for (let j: number = 0; j < list.length; j++) {
-          const it: MarketIntelItem = list[j];
-          const key: string = PublicFeedFetcher.normTitleKey(it.title);
-          if (key.length > 0 && !seen.has(key)) {
-            seen.add(key);
-            all.push(it);
-          }
+    // 分批并发抓取内置哈工大官方源，避免开启 20+ 学院时瞬时连接过多
+    for (let offset: number = 0; offset < enabledDefs.length; offset += MAX_CONCURRENT_SOURCES) {
+      const chunk: PublicSourceDef[] = enabledDefs.slice(offset, offset + MAX_CONCURRENT_SOURCES);
+      const tasks: Promise<MarketIntelItem[]>[] = [];
+      for (let j: number = 0; j < chunk.length; j++) {
+        tasks.push(PublicFeedFetcher.fetchSingleOfficialSource(chunk[j]));
+      }
+      const batches: MarketIntelItem[][] = await Promise.all(tasks);
+      for (let j: number = 0; j < batches.length; j++) {
+        const list: MarketIntelItem[] = batches[j];
+        if (list.length > 0) {
+          report.succeededSources.push(chunk[j].name);
+          PublicFeedFetcher.appendUniqueItems(list, all, seen);
+        } else {
+          report.failedCount++;
         }
-      } else {
-        report.failedCount++;
       }
     }
 
-    // 校内优先 + 热度/新鲜度混排
+    // 附加用户自定义的校内/学院网页或 RSS/Atom 链接
+    if (customUrls.length > 0) {
+      const customTasks: Promise<MarketIntelItem[]>[] = [];
+      for (let i: number = 0; i < customUrls.length; i++) {
+        customTasks.push(PublicFeedFetcher.fetchCustomOfficialOrRss(customUrls[i]));
+      }
+      const customBatches: MarketIntelItem[][] = await Promise.all(customTasks);
+      for (let i: number = 0; i < customBatches.length; i++) {
+        if (customBatches[i].length > 0) {
+          report.succeededSources.push('自定义源 · ' + PublicFeedFetcher.extractHost(customUrls[i]));
+          PublicFeedFetcher.appendUniqueItems(customBatches[i], all, seen);
+        } else {
+          report.failedCount++;
+        }
+      }
+    }
+
+    // 排序：非例行通知优先 -> 日期降序（优先最新通知）-> 重要度降序
     all.sort((a: MarketIntelItem, b: MarketIntelItem): number => {
+      const ra: number = a.isRoutine ? 1 : 0;
+      const rb: number = b.isRoutine ? 1 : 0;
+      if (ra !== rb) {
+        return ra - rb;
+      }
+      const da: string = PublicFeedFetcher.sortableDateKey(a.publishedAt);
+      const db: string = PublicFeedFetcher.sortableDateKey(b.publishedAt);
+      if (da !== db) {
+        return db.localeCompare(da);
+      }
       if (a.heatScore !== b.heatScore) {
         return b.heatScore - a.heatScore;
       }
       return b.createdAt - a.createdAt;
     });
+
+    let routineCount: number = 0;
+    for (let i: number = 0; i < all.length; i++) {
+      if (all[i].isRoutine) {
+        routineCount++;
+      }
+    }
     report.items = all;
+    report.routineCount = routineCount;
     return report;
   }
 
-  private static async fetchSingleBuiltinSource(def: PublicSourceDef): Promise<MarketIntelItem[]> {
+  private static appendUniqueItems(list: MarketIntelItem[], target: MarketIntelItem[], seen: Set<string>): void {
+    for (let i: number = 0; i < list.length; i++) {
+      const it: MarketIntelItem = list[i];
+      const key: string = PublicFeedFetcher.normTitleKey(it.title);
+      if (key.length > 0 && !seen.has(key)) {
+        seen.add(key);
+        target.push(it);
+      }
+    }
+  }
+
+  private static async fetchSingleOfficialSource(def: PublicSourceDef): Promise<MarketIntelItem[]> {
     try {
       if (def.id === 'today_hit_notice') {
-        const notices: GradNoticeItem[] = await GradNoticeService.fetchTodayHitNotices(0);
-        return PublicFeedFetcher.noticesToIntelItems(notices.slice(0, 12), '今日哈工大', 'campus', 86);
+        // 并发抓取前 3 页（约 45 条），彻底解决高频例行通知把重要封楼/硕博通知挤出首页的问题
+        const pages: GradNoticeItem[][] = await Promise.all([
+          GradNoticeService.fetchTodayHitNotices(0),
+          GradNoticeService.fetchTodayHitNotices(1),
+          GradNoticeService.fetchTodayHitNotices(2)
+        ]);
+        const merged: GradNoticeItem[] = [];
+        for (let p: number = 0; p < pages.length; p++) {
+          for (let k: number = 0; k < pages[p].length; k++) {
+            merged.push(pages[p][k]);
+          }
+        }
+        return PublicFeedFetcher.noticesToOfficialItems(merged.slice(0, 48), def);
       }
-      if (def.id === 'today_hit_news') {
+
+      if (def.kind === 'today_category' || def.kind === 'today_taxonomy') {
         const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           return [];
         }
-        const parsed: GradNoticeItem[] = GradNoticeService.parseTodayHit(resp.body);
-        return PublicFeedFetcher.noticesToIntelItems(parsed.slice(0, 10), '今日哈工大快讯', 'campus', 82);
+        const parsed: GradNoticeItem[] = PublicFeedFetcher.parseTodayHitAnyPage(resp.body, def.name);
+        return PublicFeedFetcher.noticesToOfficialItems(parsed.slice(0, 14), def);
       }
-      if (def.id === 'hitgs_notice') {
-        const notices: GradNoticeItem[] = await GradNoticeService.fetchGraduateSchoolNotices();
-        return PublicFeedFetcher.noticesToIntelItems(notices.slice(0, 10), '哈工大研究生院', 'campus', 90);
+
+      if (def.kind === 'hitgs_list') {
+        const tasks: Promise<HttpResp>[] = [PublicFeedFetcher.httpGet(def.url, 8500)];
+        if (def.fallbackUrl.length > 0) {
+          tasks.push(PublicFeedFetcher.httpGet(def.fallbackUrl, 8500));
+        }
+        const resps: HttpResp[] = await Promise.all(tasks);
+        const combined: GradNoticeItem[] = [];
+        if (resps[0].statusCode >= 200 && resps[0].statusCode < 300) {
+          const primary: GradNoticeItem[] = GradNoticeService.parseHitgs(resps[0].body);
+          for (let i: number = 0; i < primary.length && i < 12; i++) {
+            primary[i].source = def.name;
+            combined.push(primary[i]);
+          }
+        }
+        if (resps.length > 1 && resps[1].statusCode >= 200 && resps[1].statusCode < 300) {
+          const fallback: GradNoticeItem[] = PublicFeedFetcher.parseTodayHitAnyPage(resps[1].body, def.name);
+          for (let i: number = 0; i < fallback.length && i < 10; i++) {
+            combined.push(fallback[i]);
+          }
+        }
+        return PublicFeedFetcher.noticesToOfficialItems(combined, def);
       }
-      if (def.id === 'hit_news') {
+
+      if (def.kind === 'hit_news') {
         const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           return [];
         }
-        return PublicFeedFetcher.parseHitNewsHtml(resp.body).slice(0, 8);
+        return PublicFeedFetcher.parseHitOfficialWebPlusHtml(resp.body, def, 10);
       }
-      if (def.id === 'bilibili_hot') {
-        const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
-        return resp.statusCode === 200 ? PublicFeedFetcher.parseBilibiliPopular(resp.body).slice(0, 10) : [];
+
+      // 默认 webplus_site：主抓取学院/部处独立官网 + 若配置了今日哈工大院部频道则并发互补，保证高覆盖率
+      const reqs: Promise<HttpResp>[] = [PublicFeedFetcher.httpGet(def.url, 8500)];
+      if (def.fallbackUrl.length > 0) {
+        reqs.push(PublicFeedFetcher.httpGet(def.fallbackUrl, 8500));
       }
-      if (def.id === 'baidu_hot') {
-        const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
-        return resp.statusCode === 200 ? PublicFeedFetcher.parseBaiduHot(resp.body).slice(0, 10) : [];
+      const resps: HttpResp[] = await Promise.all(reqs);
+      const out: MarketIntelItem[] = [];
+      const seenLocal: Set<string> = new Set<string>();
+
+      if (resps[0].statusCode >= 200 && resps[0].statusCode < 300) {
+        const directItems: MarketIntelItem[] = PublicFeedFetcher.parseHitOfficialWebPlusHtml(resps[0].body, def, 10);
+        PublicFeedFetcher.appendUniqueItems(directItems, out, seenLocal);
       }
-      if (def.id === 'toutiao_hot') {
-        const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
-        return resp.statusCode === 200 ? PublicFeedFetcher.parseToutiaoHot(resp.body).slice(0, 10) : [];
+      if (resps.length > 1 && resps[1].statusCode >= 200 && resps[1].statusCode < 300) {
+        const taxNotices: GradNoticeItem[] = PublicFeedFetcher.parseTodayHitAnyPage(resps[1].body, def.name);
+        const taxItems: MarketIntelItem[] = PublicFeedFetcher.noticesToOfficialItems(taxNotices.slice(0, 10), def);
+        PublicFeedFetcher.appendUniqueItems(taxItems, out, seenLocal);
       }
-      if (def.id === 'thepaper_hot') {
-        const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
-        return resp.statusCode === 200 ? PublicFeedFetcher.parseThePaperHot(resp.body).slice(0, 8) : [];
-      }
-      if (def.id === 'zhihu_daily') {
-        const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
-        return resp.statusCode === 200 ? PublicFeedFetcher.parseZhihuDaily(resp.body).slice(0, 8) : [];
-      }
-      // 默认按标准 RSS / Atom 解析
-      const resp: HttpResp = await PublicFeedFetcher.httpGet(def.url, 8000);
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        return [];
-      }
-      return PublicFeedFetcher.parseRssOrAtomXml(resp.body, def.name, def.defaultCategory, 'realtime', 74).slice(0, 8);
+      return out.slice(0, 14);
     } catch (_) {
       return [];
     }
   }
 
-  private static async fetchCustomRss(url: string, label: string): Promise<MarketIntelItem[]> {
+  private static async fetchCustomOfficialOrRss(url: string): Promise<MarketIntelItem[]> {
     try {
-      const resp: HttpResp = await PublicFeedFetcher.httpGet(url, 8000);
+      const resp: HttpResp = await PublicFeedFetcher.httpGet(url, 8500);
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         return [];
       }
-      return PublicFeedFetcher.parseRssOrAtomXml(resp.body, label, 'other', 'realtime', 76).slice(0, 10);
+      const trimmed: string = resp.body.trim();
+      const host: string = PublicFeedFetcher.extractHost(url);
+      if (trimmed.startsWith('<?xml') || trimmed.includes('<rss') || trimmed.includes('<feed')) {
+        return PublicFeedFetcher.parseRssOrAtomXml(resp.body, '自定义 · ' + host, 'campus', 'campus', 76).slice(0, 10);
+      }
+      const def: PublicSourceDef = new PublicSourceDef(
+        'custom_' + PublicFeedFetcher.hashStr(url),
+        '自定义 · ' + host,
+        'college',
+        'webplus_site',
+        url,
+        'campus',
+        true
+      );
+      return PublicFeedFetcher.parseHitOfficialWebPlusHtml(resp.body, def, 12);
     } catch (_) {
       return [];
     }
   }
 
-  // ==================== 专栏 2：哈工大研究生就业专栏（默认力学/机械） ====================
+  // ==================== 校内全站精准检索（零 Key 可用 + AI 原文问答基础） ====================
+
+  /**
+   * 拆解自然语言查询为哈工大站内检索关键词（例如「正心楼考研封楼」-> ["正心楼", "封楼", "考研"]）。
+   */
+  static extractSearchKeywords(query: string): string[] {
+    const clean: string = query.trim().replace(/[？?！!，,。；;、（）()【】\[\]]+/g, ' ');
+    if (clean.length === 0) {
+      return [];
+    }
+    const out: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    const add = (kw: string): void => {
+      const t: string = kw.trim();
+      if (t.length >= 2 && !seen.has(t)) {
+        seen.add(t);
+        out.push(t);
+      }
+    };
+
+    // 先按空格分词
+    const parts: string[] = clean.split(/\s+/);
+    for (let i: number = 0; i < parts.length; i++) {
+      const p: string = parts[i].trim();
+      if (p.length >= 2 && p.length <= 12) {
+        add(p);
+      }
+    }
+
+    // 再从无空格中文长句中提取哈工大高频实体与意图词，防止整句搜不出结果
+    const domainTerms: string[] = [
+      '正心楼', '诚意楼', '致知楼', '格物楼', '理学楼', '主楼', '新技术楼', '科学园', '活动中心', '一校区', '二校区',
+      '封楼', '封闭', '暖廊', '停水', '停电', '停暖', '施工', '校车', '放假', '寒假', '暑假', '调课', '教室',
+      '考研', '初试', '复试', '四六级', '选课', '成绩', '缓考', '补考',
+      '硕士', '博士', '硕博', '研究生', '开题', '中期', '预答辩', '答辩', '盲审', '学位', '毕业', '培养方案', '延期',
+      '奖学金', '助学金', '助研', '助教', '津贴', '评优', '公派', '出国', '联培',
+      '力学', '机械', '航天', '机电', '材料', '能源', '电气', '电信', '仪器', '计算', '数学', '物理', '土木', '环境', '建筑', '交通', '化工',
+      '招聘', '宣讲', '就业', '实习', '研究所', '研究院', '郑州', '重庆', '苏州', '北京'
+    ];
+    for (let i: number = 0; i < domainTerms.length; i++) {
+      if (clean.includes(domainTerms[i])) {
+        add(domainTerms[i]);
+      }
+    }
+
+    if (out.length === 0) {
+      add(clean);
+    }
+    return out.slice(0, 6);
+  }
+
+  /**
+   * 哈工大官方跨站精准检索（完全免登录、零 API Key 可用）：
+   *  1. 并行请求 today.hit.edu.cn/search（全词 + 关键意图词）与最新公告第 0 页；
+   *  2. 联合本地已抓取的全部官方/学院通知库 + 就业库做关键词匹配；
+   *  3. 自动拉取最相关且最新的前 6 篇官方通知正文，进行正文级二次重排与精准切片。
+   */
+  static async searchHitOfficial(
+    query: string,
+    cachedNotices: MarketIntelItem[],
+    cachedJobs: HitJobItem[]
+  ): Promise<OfficialSearchResult> {
+    const result: OfficialSearchResult = new OfficialSearchResult();
+    result.query = query.trim();
+    result.searchedAt = Date.now();
+    if (result.query.length === 0) {
+      result.statusNote = '请输入要检索的校内关键词，如“正心楼封楼”“硕博答辩”。';
+      return result;
+    }
+
+    const keywords: string[] = PublicFeedFetcher.extractSearchKeywords(result.query);
+    const searchTasks: Promise<GradNoticeItem[]>[] = [];
+
+    // 1) 今日哈工大官方全站检索：查原始词（若短）+ 最核心的 2 个拆解词（如“正心楼” + “封楼”）
+    const remoteQueries: string[] = [];
+    if (result.query.length <= 10) {
+      remoteQueries.push(result.query);
+    }
+    for (let i: number = 0; i < keywords.length && remoteQueries.length < 3; i++) {
+      if (remoteQueries.indexOf(keywords[i]) < 0) {
+        remoteQueries.push(keywords[i]);
+      }
+    }
+    for (let i: number = 0; i < remoteQueries.length; i++) {
+      searchTasks.push(PublicFeedFetcher.fetchTodayHitSearch(remoteQueries[i]));
+    }
+    // 同步补抓今日哈工大公告第 0 页，防止极新通知尚未进入站内搜索索引（如当天刚发布的封楼提示！）
+    searchTasks.push(GradNoticeService.fetchTodayHitNotices(0));
+
+    // 判断是否需要同时检索就业网
+    const wantsJobs: boolean = PublicFeedFetcher.isJobOrientedQuery(result.query);
+    const jobPromise: Promise<HitJobItem[]> = wantsJobs
+      ? PublicFeedFetcher.fetchHitJobZpxx(keywords.length > 0 ? keywords[0] : result.query, false, 12)
+      : Promise.resolve([]);
+
+    const searchBatches: GradNoticeItem[][] = await Promise.all(searchTasks);
+    const liveJobs: HitJobItem[] = await jobPromise;
+
+    // 汇总候选官方通知（去重）
+    const poolMap: Map<string, MarketIntelItem> = new Map<string, MarketIntelItem>();
+    const addCandidate = (it: MarketIntelItem): void => {
+      const key: string = it.sourceUrl.length > 0
+        ? it.sourceUrl
+        : PublicFeedFetcher.normTitleKey(it.title);
+      if (key.length > 0 && !poolMap.has(key)) {
+        poolMap.set(key, it);
+      }
+    };
+
+    for (let i: number = 0; i < cachedNotices.length; i++) {
+      addCandidate(cachedNotices[i]);
+    }
+    const defaultCoreDef: PublicSourceDef = BUILTIN_PUBLIC_SOURCES[0];
+    for (let b: number = 0; b < searchBatches.length; b++) {
+      const converted: MarketIntelItem[] = PublicFeedFetcher.noticesToOfficialItems(searchBatches[b], defaultCoreDef);
+      for (let j: number = 0; j < converted.length; j++) {
+        addCandidate(converted[j]);
+      }
+    }
+
+    // 初筛打分（综合标题命中率 + 最新年份新鲜度 + 紧急/硕博优先级）
+    const currentYear: number = new Date().getFullYear();
+    const candidates: ScoredSearchCandidate[] = [];
+    poolMap.forEach((it: MarketIntelItem) => {
+      const score: number = PublicFeedFetcher.scoreNoticeForQuery(it, result.query, keywords, currentYear);
+      if (score > 0) {
+        const sc: ScoredSearchCandidate = new ScoredSearchCandidate();
+        sc.item = it;
+        sc.score = score;
+        candidates.push(sc);
+      }
+    });
+
+    candidates.sort((a: ScoredSearchCandidate, b: ScoredSearchCandidate): number => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      return PublicFeedFetcher.sortableDateKey(b.item.publishedAt)
+        .localeCompare(PublicFeedFetcher.sortableDateKey(a.item.publishedAt));
+    });
+
+    // 拉取前 6 篇候选官方通知的完整正文，做正文级二次命中验证与精准切片！
+    const topForBody: ScoredSearchCandidate[] = candidates.slice(0, 6);
+    if (topForBody.length > 0) {
+      const bodyTasks: Promise<ArticleTextResult>[] = [];
+      for (let i: number = 0; i < topForBody.length; i++) {
+        bodyTasks.push(PublicFeedFetcher.fetchArticleFullText(topForBody[i].item.sourceUrl));
+      }
+      const bodies: ArticleTextResult[] = await Promise.all(bodyTasks);
+      for (let i: number = 0; i < topForBody.length; i++) {
+        const bodyRes: ArticleTextResult = bodies[i];
+        if (bodyRes.plainText.length > 0) {
+          topForBody[i].fullText = bodyRes.plainText;
+          if (topForBody[i].item.publishedAt.length === 0 && bodyRes.publishedAt.length > 0) {
+            topForBody[i].item.publishedAt = bodyRes.publishedAt;
+          }
+          // 正文命中关键词加权（例如标题只写“封楼温馨提示”，正文写明“正心楼 12月18日18:00-20日20:00”！）
+          const bodyBonus: number = PublicFeedFetcher.scoreBodyHits(bodyRes.plainText, result.query, keywords);
+          topForBody[i].score += bodyBonus;
+          topForBody[i].snippet = PublicFeedFetcher.extractRelevantSnippet(bodyRes.plainText, keywords, 180);
+          if (topForBody[i].snippet.length > 0) {
+            topForBody[i].item.summary = topForBody[i].snippet;
+          }
+        }
+      }
+      topForBody.sort((a: ScoredSearchCandidate, b: ScoredSearchCandidate): number => {
+        if (b.score !== a.score) {
+          return b.score - a.score;
+        }
+        return PublicFeedFetcher.sortableDateKey(b.item.publishedAt)
+          .localeCompare(PublicFeedFetcher.sortableDateKey(a.item.publishedAt));
+      });
+    }
+
+    // 合并重排后的前 6 + 剩余候选（最多保留 15 条通知结果）
+    const finalCandidates: ScoredSearchCandidate[] = topForBody.concat(candidates.slice(6, 15));
+    for (let i: number = 0; i < finalCandidates.length; i++) {
+      result.matchedNotices.push(finalCandidates[i].item);
+    }
+
+    // 生成供展示与 AI 读原文问答使用的 Citations（前 6 条带正文）
+    for (let i: number = 0; i < topForBody.length; i++) {
+      const sc: ScoredSearchCandidate = topForBody[i];
+      const cit: OfficialSearchCitation = new OfficialSearchCitation();
+      cit.index = i + 1;
+      cit.title = sc.item.title;
+      cit.sourceName = sc.item.sourceName;
+      cit.publishedAt = sc.item.publishedAt;
+      cit.url = sc.item.sourceUrl;
+      cit.snippet = sc.snippet.length > 0 ? sc.snippet : sc.item.summary;
+      cit.fullText = sc.fullText;
+      cit.itemType = 'notice';
+      result.citations.push(cit);
+    }
+
+    // 同步检索就业岗位（合并本地就业缓存 + 在线定向查询）
+    const jobSeen: Set<string> = new Set<string>();
+    const combinedJobs: HitJobItem[] = [];
+    const jobSource: HitJobItem[] = liveJobs.concat(cachedJobs);
+    for (let i: number = 0; i < jobSource.length; i++) {
+      const j: HitJobItem = jobSource[i];
+      const hay: string = (j.title + ' ' + j.company + ' ' + j.industry + ' ' + j.summary + ' ' + j.location).toLowerCase();
+      let matched: boolean = hay.includes(result.query.toLowerCase());
+      if (!matched) {
+        for (let k: number = 0; k < keywords.length; k++) {
+          if (hay.includes(keywords[k].toLowerCase())) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) {
+        const jk: string = j.kind + '::' + PublicFeedFetcher.normTitleKey(j.title);
+        if (!jobSeen.has(jk)) {
+          jobSeen.add(jk);
+          combinedJobs.push(j);
+        }
+      }
+    }
+    result.matchedJobs = combinedJobs.slice(0, 12);
+
+    // 若就业命中且通知较少，也把前 2 条就业信息纳入 citations 方便 AI 联合回答
+    for (let i: number = 0; i < result.matchedJobs.length && result.citations.length < 8; i++) {
+      const job: HitJobItem = result.matchedJobs[i];
+      const cit: OfficialSearchCitation = new OfficialSearchCitation();
+      cit.index = result.citations.length + 1;
+      cit.title = job.title;
+      cit.sourceName = job.sourceName;
+      cit.publishedAt = job.eventDate.length > 0 ? job.eventDate : job.publishDate;
+      cit.url = job.url;
+      cit.snippet = job.summary;
+      cit.fullText = job.title + '。' + job.summary;
+      cit.itemType = 'job';
+      result.citations.push(cit);
+    }
+
+    result.statusNote = '已从哈工大官方渠道匹配 ' + result.matchedNotices.length.toString() +
+      ' 条通知、' + result.matchedJobs.length.toString() + ' 条就业信息' +
+      (topForBody.length > 0 ? '（已自动读取前 ' + topForBody.length.toString() + ' 篇原文正文）' : '');
+    return result;
+  }
+
+  private static async fetchTodayHitSearch(keyword: string): Promise<GradNoticeItem[]> {
+    try {
+      const url: string = TODAY_BASE + '/search?keys=' + encodeURIComponent(keyword);
+      const resp: HttpResp = await PublicFeedFetcher.httpGet(url, 8500);
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        return [];
+      }
+      return PublicFeedFetcher.parseTodayHitAnyPage(resp.body, '今日哈工大检索').slice(0, 12);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  private static isJobOrientedQuery(query: string): boolean {
+    return /招聘|宣讲|就业|岗位|秋招|春招|实习|面试|薪资|研究所|研究院|航天|力学|机械|央企|国企|选调|offer/i.test(query);
+  }
+
+  private static scoreNoticeForQuery(item: MarketIntelItem, fullQuery: string,
+    keywords: string[], currentYear: number): number {
+    const titleLower: string = item.title.toLowerCase();
+    const hayLower: string = (item.title + ' ' + item.summary + ' ' + item.sourceName + ' ' + item.tags.join(' ')).toLowerCase();
+    const qLower: string = fullQuery.toLowerCase();
+
+    let hitCount: number = 0;
+    let score: number = 0;
+
+    if (titleLower.includes(qLower)) {
+      score += 55;
+      hitCount += keywords.length;
+    } else if (hayLower.includes(qLower)) {
+      score += 35;
+      hitCount += keywords.length;
+    }
+
+    for (let i: number = 0; i < keywords.length; i++) {
+      const kw: string = keywords[i].toLowerCase();
+      if (titleLower.includes(kw)) {
+        score += 24;
+        hitCount++;
+      } else if (hayLower.includes(kw)) {
+        score += 12;
+        hitCount++;
+      }
+    }
+
+    if (hitCount === 0) {
+      return 0;
+    }
+
+    // 多词同时命中额外奖励
+    if (keywords.length >= 2 && hitCount >= 2) {
+      score += 18;
+    }
+
+    // 强新鲜度加权：当前年份（如 2026）显著优先于去年及更早历史归档，防止 2024/2025 老封楼通知压过今年新通知
+    const dateKey: string = PublicFeedFetcher.sortableDateKey(item.publishedAt);
+    if (dateKey.length >= 4) {
+      const yr: number = parseInt(dateKey.substring(0, 4), 10);
+      if (!isNaN(yr)) {
+        if (yr >= currentYear) {
+          score += 75;
+        } else if (yr === currentYear - 1) {
+          score += 10;
+        } else {
+          score -= Math.min(40, (currentYear - yr) * 12);
+        }
+      }
+    }
+
+    if (item.category === 'urgent') {
+      score += 10;
+    } else if (item.category === 'grad') {
+      score += 6;
+    } else if (item.isRoutine) {
+      score -= 15;
+    }
+
+    return Math.max(1, score);
+  }
+
+  private static scoreBodyHits(bodyText: string, fullQuery: string, keywords: string[]): number {
+    const lower: string = bodyText.toLowerCase();
+    let bonus: number = 0;
+    if (lower.includes(fullQuery.toLowerCase())) {
+      bonus += 35;
+    }
+    let matchedCount: number = 0;
+    for (let i: number = 0; i < keywords.length; i++) {
+      if (lower.includes(keywords[i].toLowerCase())) {
+        bonus += 22;
+        matchedCount++;
+      }
+    }
+    if (keywords.length >= 2 && matchedCount === keywords.length) {
+      bonus += 30;
+    }
+    return bonus;
+  }
+
+  static extractRelevantSnippet(plainText: string, keywords: string[], maxLen: number = 180): string {
+    const clean: string = plainText.replace(/\s+/g, ' ').trim();
+    if (clean.length <= maxLen) {
+      return clean;
+    }
+    let bestIdx: number = -1;
+    const lower: string = clean.toLowerCase();
+    for (let i: number = 0; i < keywords.length; i++) {
+      const idx: number = lower.indexOf(keywords[i].toLowerCase());
+      if (idx >= 0 && (bestIdx < 0 || idx < bestIdx)) {
+        bestIdx = idx;
+      }
+    }
+    if (bestIdx < 0) {
+      return clean.substring(0, maxLen) + '…';
+    }
+    const start: number = Math.max(0, bestIdx - 36);
+    const end: number = Math.min(clean.length, start + maxLen);
+    return (start > 0 ? '…' : '') + clean.substring(start, end) + (end < clean.length ? '…' : '');
+  }
+
+  // ==================== 官方原文正文提取器（支持今日哈工大 / WebPlus / 就业网） ====================
+
+  static async fetchArticleFullText(url: string): Promise<ArticleTextResult> {
+    const out: ArticleTextResult = new ArticleTextResult();
+    out.url = url;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return out;
+    }
+    try {
+      const resp: HttpResp = await PublicFeedFetcher.httpGet(url, 8500);
+      if (resp.statusCode < 200 || resp.statusCode >= 300 || resp.body.length === 0) {
+        return out;
+      }
+      return PublicFeedFetcher.extractArticleBodyFromHtml(resp.body, url);
+    } catch (_) {
+      return out;
+    }
+  }
+
+  static extractArticleBodyFromHtml(html: string, url: string): ArticleTextResult {
+    const out: ArticleTextResult = new ArticleTextResult();
+    out.url = url;
+
+    const titleMatch: RegExpExecArray | null = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    if (titleMatch !== null) {
+      out.title = PublicFeedFetcher.stripHtml(titleMatch[1]).split('|')[0].trim();
+    }
+
+    // 提取发布日期
+    const urlDate: RegExpExecArray | null = /\/(20\d{2})\/(\d{2})\/?(\d{2})\//.exec(url);
+    if (urlDate !== null) {
+      out.publishedAt = urlDate[1] + '-' + urlDate[2] + '-' + urlDate[3];
+    } else {
+      const dMatch: RegExpExecArray | null = /(20\d{2}-\d{1,2}-\d{1,2})/.exec(html);
+      if (dMatch !== null) {
+        out.publishedAt = dMatch[1];
+      }
+    }
+
+    // 优先匹配哈工大今日哈工大与 WebPlus 正文容器
+    const contentPatterns: RegExp[] = [
+      /<div[^>]*class=["'][^"']*(?:wp_articlecontent|v_news_content|article-content|field-name-body|read-content|detail-content)[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*(?:<\/div>|<div[^>]*class=["'][^"']*(?:article-footer|attachment|share|next|prev|page|foot))/i,
+      /<div[^>]*class=["'][^"']*wp_articlecontent[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+      /<div[^>]*class=["'][^"']*article-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+      /<div[^>]*class=["'][^"']*field-name-body[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+      /<article\b[^>]*>([\s\S]*?)<\/article>/i
+    ];
+
+    let rawSection: string = '';
+    for (let i: number = 0; i < contentPatterns.length; i++) {
+      const m: RegExpExecArray | null = contentPatterns[i].exec(html);
+      if (m !== null && m[1].trim().length > 40) {
+        rawSection = m[1];
+        break;
+      }
+    }
+    if (rawSection.length === 0) {
+      const bodyMatch: RegExpExecArray | null = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
+      rawSection = bodyMatch !== null ? bodyMatch[1] : html;
+    }
+
+    // 清理脚本、样式、导航、页脚
+    let cleaned: string = rawSection
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<(?:nav|header|footer|aside)\b[^>]*>[\s\S]*?<\/(?:nav|header|footer|aside)>/gi, ' ')
+      .replace(/<\/(?:p|div|li|tr|h[1-6]|br)\s*>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ');
+
+    cleaned = PublicFeedFetcher.decodeEntities(cleaned);
+    const lines: string[] = cleaned.split(/\r?\n/);
+    const kept: string[] = [];
+    for (let i: number = 0; i < lines.length; i++) {
+      const line: string = lines[i].replace(/\s+/g, ' ').trim();
+      if (line.length < 2) {
+        continue;
+      }
+      // 剔除常见网页导航栏噪音行
+      if (/^(?:跳转到主要内容|首页|菜单|返回顶部|版权所有|站内搜索|院部导航|活动预报|访问排行|打印本页|关闭窗口)$/.test(line)) {
+        continue;
+      }
+      kept.push(line);
+    }
+
+    const joined: string = kept.join('\n');
+    out.plainText = joined.length > 3000 ? joined.substring(0, 3000) + '…' : joined;
+    return out;
+  }
+
+  // ==================== 栏二：哈工大研究生就业专栏（默认力学/机械） ====================
 
   static async fetchHitGraduateJobs(majorKeywords: string[], masterOnly: boolean): Promise<JobFetchReport> {
     const report: JobFetchReport = new JobFetchReport();
@@ -187,7 +736,6 @@ export class PublicFeedFetcher {
       }
     }
 
-    // 并行拉取：最新招聘全集（支持硕博优先） + 最多 4 个专业定向搜索 + 专场宣讲会 + 就业公告 + 今日哈工大就业/招聘栏
     const tasks: Promise<HitJobItem[]>[] = [];
     const labels: string[] = [];
 
@@ -232,7 +780,6 @@ export class PublicFeedFetcher {
       }
     }
 
-    // 专业命中优先，其次国防重点/宣讲会，再按发布日期降序
     combined.sort((a: HitJobItem, b: HitJobItem): number => {
       const ma: number = a.matchedMajors.length > 0 ? 1 : 0;
       const mb: number = b.matchedMajors.length > 0 ? 1 : 0;
@@ -254,7 +801,6 @@ export class PublicFeedFetcher {
     return report;
   }
 
-  /** 智能专业匹配：精确匹配用户关键词 + 力学/机械/航天等领域关联词识别 */
   static matchJobMajors(item: HitJobItem, activeMajors: string[]): string[] {
     if (activeMajors.length === 0) {
       return [];
@@ -314,34 +860,12 @@ export class PublicFeedFetcher {
     try {
       const payload: Record<string, Object> = {
         'zpxxmc': keyword,
-        'dwmc': '',
-        'xz': '',
-        'dwxz': '',
-        'dwhy': '',
-        'sheng': '',
-        'shi': '',
-        'qu': '',
-        'fbsj': '',
-        'bkxlyq': '',
-        'ssxlyq': masterOnly ? '1' : '',
-        'bsxlyq': '',
-        'zplx': '',
-        'dwgm': '',
-        'sfcxcy': '',
-        'sfwbqqy': '',
-        'sfgzwssyq': '',
-        'sfgfdw': '',
-        'lm1': '',
-        'lm2': '',
-        'lm3': '',
-        'lm4': '',
-        'lm5': '',
-        'lm6': '',
-        'lx': 1,
-        'page': 1,
-        'pageSize': pageSize,
-        'take': pageSize,
-        'skip': 0
+        'dwmc': '', 'xz': '', 'dwxz': '', 'dwhy': '',
+        'sheng': '', 'shi': '', 'qu': '', 'fbsj': '',
+        'bkxlyq': '', 'ssxlyq': masterOnly ? '1' : '', 'bsxlyq': '',
+        'zplx': '', 'dwgm': '', 'sfcxcy': '', 'sfwbqqy': '', 'sfgzwssyq': '', 'sfgfdw': '',
+        'lm1': '', 'lm2': '', 'lm3': '', 'lm4': '', 'lm5': '', 'lm6': '',
+        'lx': 1, 'page': 1, 'pageSize': pageSize, 'take': pageSize, 'skip': 0
       };
       const body: string = 'info=' + encodeURIComponent(JSON.stringify(payload));
       const resp: HttpResp = await PublicFeedFetcher.httpPostForm(
@@ -573,300 +1097,182 @@ export class PublicFeedFetcher {
     return out;
   }
 
-  // ==================== 专栏 3：校园吃瓜（哈工大吐槽/导师/舆情/实习避雷/研究院与联培） ====================
+  // ==================== 哈工大官网解析器（今日哈工大 / 全部学院 WebPlus / RSS） ====================
 
-  static async fetchHitCampusGossip(customTopic: string = ''): Promise<RealtimeFetchReport> {
-    const report: RealtimeFetchReport = new RealtimeFetchReport();
-    const extra: string = customTopic.trim();
+  /** 智能识别通知类型并自动识别例行低优先水贴（心理站预约、帮扶认购、例行工会等） */
+  static classifyOfficialNotice(title: string, def: PublicSourceDef): string {
+    if (/(?:心理辅导站|二级心理|职涯辅导站|就业辅导站|预约安排|值班表|消费帮扶|脐橙|自愿认购|先进工会|优秀工会|工会积极分子|模范教职工小家|教代会.*预备会议|述职述廉大会|结对共建活动|党支部.*共建)/i.test(title)) {
+      return 'routine';
+    }
+    if (/(?:封楼|封闭|正心楼|诚意楼|暖廊|停电|停水|停暖|施工|改造|停课|调课|放假通知|放假安排|寒假放假|暑假放假|校车|班车|考场|考研|初试|四六级|安全提示|温馨提示|教室.*占用|临时用于|作息.*调整)/i.test(title)) {
+      return 'urgent';
+    }
+    if (/(?:奖学金|助学金|助研|助教|助管|津贴|评优|国家公派|CSC|基金|项目申报|课题|论坛|讲座|学术报告|大师讲坛|竞赛|大赛|出国|访学|博士后|春雁)/i.test(title)) {
+      return 'award';
+    }
+    if (/(?:硕士|博士|研究生|硕博|培养方案|开题|中期检查|预答辩|答辩|盲审|学位|选课|成绩|补考|缓考|学籍|推免|复试|招生|导师|联培|工程博士|研院|考前提示)/i.test(title)) {
+      return 'grad';
+    }
+    if (def.group === 'college' || def.defaultCategory === 'college') {
+      return 'college';
+    }
+    if (def.group === 'grad') {
+      return 'grad';
+    }
+    return 'campus';
+  }
 
-    // 分两批礼貌请求，避免 B 站公开搜索触发短时限流
-    const biliQueries: string[] = extra.length > 0
-      ? [
-          '哈工大 ' + extra,
-          '哈尔滨工业大学 ' + extra
-        ]
-      : [
-          '哈工大 研究院 联培',
-          '哈工大 吐槽 避雷',
-          '哈工大 导师 研究生',
-          '哈工大 实习 体验'
-        ];
+  private static heatForCategory(category: string): number {
+    if (category === 'urgent') return 95;
+    if (category === 'grad') return 88;
+    if (category === 'award') return 84;
+    if (category === 'college') return 80;
+    if (category === 'routine') return 35;
+    return 74;
+  }
 
-    const csdnQuery: string = extra.length > 0 ? ('哈工大 ' + extra) : '哈工大 联培 避雷';
-    const juejinQuery: string = extra.length > 0 ? ('哈工大 ' + extra) : '哈工大 实习';
-
-    const batch1: MarketIntelItem[][] = await Promise.all([
-      PublicFeedFetcher.fetchBilibiliSearch(biliQueries[0], 'B站社区'),
-      biliQueries.length > 1 ? PublicFeedFetcher.fetchBilibiliSearch(biliQueries[1], 'B站社区') : Promise.resolve([]),
-      PublicFeedFetcher.fetchCsdnSearch(csdnQuery),
-      PublicFeedFetcher.fetchJuejinSearch(juejinQuery)
-    ]);
-
-    const batch2: MarketIntelItem[][] = biliQueries.length > 2
-      ? await Promise.all([
-          PublicFeedFetcher.fetchBilibiliSearch(biliQueries[2], 'B站社区'),
-          biliQueries.length > 3 ? PublicFeedFetcher.fetchBilibiliSearch(biliQueries[3], 'B站社区') : Promise.resolve([]),
-          PublicFeedFetcher.fetchCsdnSearch('哈工大 导师 体验')
-        ])
-      : [];
-
-    const allBatches: MarketIntelItem[][] = batch1.concat(batch2);
+  /** 解析今日哈工大任意列表页（category / taxonomy / search 通用） */
+  static parseTodayHitAnyPage(html: string, fallbackSource: string): GradNoticeItem[] {
+    const standard: GradNoticeItem[] = GradNoticeService.parseTodayHit(html);
+    if (standard.length > 0) {
+      return standard;
+    }
+    // 兼容 search / taxonomy 页结构：提取 /article/YYYY/MM/DD/... 链接
+    const out: GradNoticeItem[] = [];
     const seen: Set<string> = new Set<string>();
-    const merged: MarketIntelItem[] = [];
-
-    for (let i: number = 0; i < allBatches.length; i++) {
-      const list: MarketIntelItem[] = allBatches[i];
-      if (list.length > 0) {
-        const src: string = list[0].sourceName;
-        if (!report.succeededSources.includes(src)) {
-          report.succeededSources.push(src);
-        }
-        for (let j: number = 0; j < list.length; j++) {
-          const it: MarketIntelItem = list[j];
-          const key: string = PublicFeedFetcher.normTitleKey(it.title);
-          if (key.length > 0 && !seen.has(key)) {
-            seen.add(key);
-            merged.push(it);
-          }
-        }
-      } else {
-        report.failedCount++;
+    const re: RegExp = /<a\b[^>]*href=["'](\/article\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m: RegExpExecArray | null = re.exec(html);
+    while (m !== null && out.length < 24) {
+      const href: string = m[1].trim();
+      const title: string = PublicFeedFetcher.stripHtml(m[2]);
+      m = re.exec(html);
+      if (title.length < 4 || seen.has(href)) {
+        continue;
       }
-    }
-
-    merged.sort((a: MarketIntelItem, b: MarketIntelItem): number => b.createdAt - a.createdAt);
-    report.items = merged;
-    return report;
-  }
-
-  static classifyHitGossipCategory(text: string): string {
-    const s: string = text.toLowerCase();
-    if (s.includes('联培') || s.includes('研究院') || s.includes('郑州') || s.includes('重庆') ||
-      s.includes('苏州') || s.includes('青岛') || s.includes('基地') || s.includes('卓工')) {
-      return 'lianpei';
-    }
-    if (s.includes('导师') || s.includes('选导') || s.includes('课题组') || s.includes('延毕') ||
-      s.includes('实验室') || s.includes('老师') || s.includes('组会')) {
-      return 'mentor';
-    }
-    if (s.includes('避雷') || s.includes('实习') || s.includes('秋招') || s.includes('春招') ||
-      s.includes('劝退') || s.includes('坑') || s.includes('薪资') || s.includes('offer')) {
-      return 'avoid';
-    }
-    if (s.includes('食堂') || s.includes('宿舍') || s.includes('快递') || s.includes('二手') ||
-      s.includes('租房') || s.includes('生活') || s.includes('澡堂')) {
-      return 'trade';
-    }
-    return 'gossip';
-  }
-
-  static isHitRelatedText(text: string): boolean {
-    const s: string = text.toLowerCase();
-    return s.includes('哈工大') || s.includes('哈尔滨工业大学') || s.includes('工大') ||
-      s.includes('hit') || s.includes('一校区') || s.includes('二校区') || s.includes('科学园');
-  }
-
-  private static async fetchBilibiliSearch(keyword: string, sourceLabel: string): Promise<MarketIntelItem[]> {
-    try {
-      const url: string = 'https://api.bilibili.com/x/web-interface/search/type?search_type=video&order=pubdate&page_size=10&keyword=' +
-        encodeURIComponent(keyword);
-      const headers: Map<string, string> = new Map<string, string>();
-      headers.set('User-Agent', DESKTOP_UA);
-      headers.set('Referer', 'https://search.bilibili.com/');
-      const resp: HttpResp = await PublicFeedFetcher.httpGetWithHeaders(url, headers, 8000);
-      if (resp.statusCode !== 200) {
-        return [];
-      }
-      return PublicFeedFetcher.parseBilibiliSearchJson(resp.body, sourceLabel);
-    } catch (_) {
-      return [];
-    }
-  }
-
-  static parseBilibiliSearchJson(rawJson: string, sourceLabel: string = 'B站社区'): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      if (Number(root['code'] ?? -1) !== 0) {
-        return out;
-      }
-      const data: Record<string, Object> | undefined = root['data'] as Record<string, Object> | undefined;
-      const list: Object | undefined = data ? data['result'] : undefined;
-      if (!Array.isArray(list)) {
-        return out;
-      }
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const title: string = PublicFeedFetcher.stripHtml(PublicFeedFetcher.safeStr(r['title']));
-        const desc: string = PublicFeedFetcher.stripHtml(PublicFeedFetcher.safeStr(r['description']));
-        const tagStr: string = PublicFeedFetcher.safeStr(r['tag']);
-        const combined: string = title + ' ' + desc + ' ' + tagStr;
-        if (title.length < 4 || !PublicFeedFetcher.isHitRelatedText(combined)) {
-          continue;
-        }
-        const bvid: string = PublicFeedFetcher.safeStr(r['bvid']);
-        const author: string = PublicFeedFetcher.safeStr(r['author']);
-        const pubSec: number = Number(r['pubdate'] ?? 0);
-        const playCount: number = Number(r['play'] ?? 0);
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = bvid.length > 0 ? 'bili_' + bvid : generateId('gossip');
-        item.channel = 'gossip';
-        item.category = PublicFeedFetcher.classifyHitGossipCategory(combined);
-        item.title = title;
-        item.summary = desc.length > 8 ? desc.substring(0, 140) : ('UP主「' + author + '」发布的哈工大相关动态与体验分享。');
-        const hl: string[] = [];
-        if (author.length > 0) hl.push('UP: ' + author);
-        if (playCount > 0) hl.push('播放 ' + PublicFeedFetcher.formatCount(playCount));
-        item.highlights = hl;
-        item.tags = tagStr.length > 0 ? tagStr.split(',').slice(0, 3) : ['哈工大'];
-        item.sourceName = sourceLabel;
-        item.sourceUrl = bvid.length > 0 ? 'https://www.bilibili.com/video/' + bvid : 'https://search.bilibili.com/';
-        item.createdAt = pubSec > 0 ? pubSec * 1000 : Date.now() - i * 1000;
-        item.publishedAt = pubSec > 0 ? PublicFeedFetcher.formatDateMs(pubSec * 1000) : '近期';
-        item.heatScore = playCount >= 10000 ? 88 : (playCount >= 2000 ? 78 : 68);
-        out.push(item);
-      }
-    } catch (_) {
+      seen.add(href);
+      const item: GradNoticeItem = new GradNoticeItem();
+      item.url = TODAY_BASE + href;
+      item.title = title;
+      item.source = fallbackSource;
+      const dMatch: RegExpExecArray | null = /\/article\/(\d{4})\/(\d{2})\/(\d{2})\//.exec(href);
+      item.date = dMatch !== null ? (dMatch[1] + '-' + dMatch[2] + '-' + dMatch[3]) : '';
+      out.push(item);
     }
     return out;
   }
 
-  private static async fetchCsdnSearch(keyword: string): Promise<MarketIntelItem[]> {
-    try {
-      const url: string = 'https://so.csdn.net/api/v3/search?q=' + encodeURIComponent(keyword) + '&t=blog&p=1';
-      const resp: HttpResp = await PublicFeedFetcher.httpGet(url, 8000);
-      if (resp.statusCode !== 200) {
-        return [];
-      }
-      return PublicFeedFetcher.parseCsdnSearchJson(resp.body);
-    } catch (_) {
-      return [];
-    }
-  }
+  /**
+   * 通用哈工大 WebPlus 官方网站解析器（适配 32 个学院 + 后勤/研招网/图书馆/科研院/新闻网）。
+   * 自动跳过图片空链接与过旧静态简介页，保留最新日期的真实通知并按日期降序排列。
+   */
+  static parseHitOfficialWebPlusHtml(html: string, def: PublicSourceDef, limit: number = 12): MarketIntelItem[] {
+    const origin: string = PublicFeedFetcher.extractOrigin(def.url.length > 0 ? def.url : HIT_NEWS_BASE);
+    const byUrl: Map<string, MarketIntelItem> = new Map<string, MarketIntelItem>();
+    const aRe: RegExp = /<a\b([^>]*)href=["']([^"']*\/page\.htm[^"']*)["']([^>]*)>([\s\S]*?)<\/a>/gi;
+    let m: RegExpExecArray | null = aRe.exec(html);
+    const minYear: number = new Date().getFullYear() - 2;
 
-  static parseCsdnSearchJson(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const list: Object | undefined = root['result_vos'];
-      if (!Array.isArray(list)) {
-        return out;
+    while (m !== null) {
+      const attrs: string = m[1] + ' ' + m[3];
+      const href: string = m[2].trim();
+      const innerText: string = PublicFeedFetcher.stripHtml(m[4]);
+      m = aRe.exec(html);
+
+      const titleAttr: RegExpExecArray | null = /\btitle=["']([^"']+)["']/i.exec(attrs);
+      let title: string = titleAttr !== null ? PublicFeedFetcher.decodeEntities(titleAttr[1]).trim() : innerText;
+      // 某些后勤/学工网站 <a> 里同时包了标题和长正文摘要，截断过长文本
+      if (title.length > 68) {
+        const spaceSplit: number = title.indexOf(' ', 20);
+        title = spaceSplit > 12 && spaceSplit <= 68 ? title.substring(0, spaceSplit) : title.substring(0, 66) + '…';
       }
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length && out.length < 8; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const title: string = PublicFeedFetcher.stripHtml(PublicFeedFetcher.safeStr(r['title']));
-        const desc: string = PublicFeedFetcher.stripHtml(PublicFeedFetcher.safeStr(r['description'] ?? r['body']));
-        const combined: string = title + ' ' + desc;
-        if (title.length < 4 || !PublicFeedFetcher.isHitRelatedText(combined)) {
+      if (title.length < 6) {
+        continue;
+      }
+      // 跳过纯栏目静态简介
+      if (/^(?:学院简介|机构简介|基本情况|学科介绍|研究方向|联系我们|历史沿革|现任领导|师资队伍|我的图书馆)$/.test(title)) {
+        continue;
+      }
+
+      const fullUrl: string = href.startsWith('http')
+        ? href
+        : (origin + (href.startsWith('/') ? href : '/' + href));
+
+      let pubDate: string = '';
+      const urlDate: RegExpExecArray | null = /\/(20\d{2})\/(\d{2})(\d{2})\//.exec(fullUrl);
+      if (urlDate !== null) {
+        const yr: number = parseInt(urlDate[1], 10);
+        if (yr < minYear) {
           continue;
         }
-        const item: MarketIntelItem = new MarketIntelItem();
-        const url: string = PublicFeedFetcher.safeStr(r['url']);
-        item.id = 'csdn_' + PublicFeedFetcher.hashStr(url.length > 0 ? url : title);
-        item.channel = 'gossip';
-        item.category = PublicFeedFetcher.classifyHitGossipCategory(combined);
-        item.title = title;
-        item.summary = desc.length > 6 ? desc.substring(0, 150) : title;
-        const author: string = PublicFeedFetcher.safeStr(r['nickname']);
-        item.highlights = author.length > 0 ? ['作者: ' + author] : [];
-        item.tags = ['博客经验'];
-        item.sourceName = 'CSDN 社区';
-        item.sourceUrl = url;
-        const dateStr: string = PublicFeedFetcher.safeStr(r['create_time_str']);
-        item.publishedAt = dateStr.length > 0 ? dateStr : '近期';
-        const parsedMs: number = Date.parse(dateStr);
-        item.createdAt = isNaN(parsedMs) ? Date.now() - i * 1000 : parsedMs;
-        item.heatScore = 72;
-        out.push(item);
+        pubDate = urlDate[1] + '-' + urlDate[2] + '-' + urlDate[3];
       }
-    } catch (_) {
+
+      const existing: MarketIntelItem | undefined = byUrl.get(fullUrl);
+      if (existing !== undefined && existing.title.length >= title.length) {
+        continue;
+      }
+
+      const category: string = PublicFeedFetcher.classifyOfficialNotice(title, def);
+      const item: MarketIntelItem = new MarketIntelItem();
+      item.id = def.id + '_' + PublicFeedFetcher.hashStr(fullUrl);
+      item.channel = 'campus';
+      item.category = category;
+      item.title = title;
+      item.sourceId = def.id;
+      item.sourceName = def.name;
+      item.sourceGroup = def.group;
+      item.sourceUrl = fullUrl;
+      item.publishedAt = pubDate.length > 0 ? pubDate : '最新';
+      item.isRoutine = category === 'routine';
+      item.heatScore = PublicFeedFetcher.heatForCategory(category);
+      item.summary = def.name + (pubDate.length > 0 ? ' · 发布于 ' + pubDate : '') + '。点按可读取官方正文或 AI 划重点。';
+      item.createdAt = Date.now() - byUrl.size * 50;
+      byUrl.set(fullUrl, item);
+    }
+
+    const list: MarketIntelItem[] = [];
+    byUrl.forEach((v: MarketIntelItem) => list.push(v));
+    list.sort((a: MarketIntelItem, b: MarketIntelItem): number => {
+      return PublicFeedFetcher.sortableDateKey(b.publishedAt)
+        .localeCompare(PublicFeedFetcher.sortableDateKey(a.publishedAt));
+    });
+    return list.slice(0, limit);
+  }
+
+  private static noticesToOfficialItems(notices: GradNoticeItem[], def: PublicSourceDef): MarketIntelItem[] {
+    const out: MarketIntelItem[] = [];
+    for (let i: number = 0; i < notices.length; i++) {
+      const n: GradNoticeItem = notices[i];
+      const category: string = PublicFeedFetcher.classifyOfficialNotice(n.title, def);
+      const item: MarketIntelItem = new MarketIntelItem();
+      item.id = def.id + '_' + PublicFeedFetcher.hashStr(n.url.length > 0 ? n.url : n.title);
+      item.channel = 'campus';
+      item.category = category;
+      item.title = n.title;
+      item.sourceId = def.id;
+      item.sourceGroup = def.group;
+      const issuer: string = n.source.length > 0 ? n.source : def.name;
+      item.sourceName = issuer === def.name ? def.name : (def.group === 'core' ? issuer : def.name);
+      item.sourceUrl = n.url;
+      item.publishedAt = n.date.length > 0 ? n.date : '最新';
+      item.isRoutine = category === 'routine';
+      item.heatScore = PublicFeedFetcher.heatForCategory(category);
+      item.summary = issuer + (n.date.length > 0 ? ' · 发布于 ' + n.date : '') +
+        '。点按可读取官方正文或 AI 划重点。';
+      item.createdAt = Date.now() - i * 100;
+      out.push(item);
     }
     return out;
   }
 
-  private static async fetchJuejinSearch(keyword: string): Promise<MarketIntelItem[]> {
-    try {
-      const payload: Record<string, Object> = {
-        'key_word': keyword,
-        'id_type': 2,
-        'cursor': '0',
-        'limit': 12,
-        'search_type': 0,
-        'sort_type': 2,
-        'version': 1
-      };
-      const resp: HttpResp = await PublicFeedFetcher.httpPostJson(
-        'https://api.juejin.cn/search_api/v1/search', JSON.stringify(payload), 8000
-      );
-      if (resp.statusCode !== 200) {
-        return [];
-      }
-      return PublicFeedFetcher.parseJuejinSearchJson(resp.body);
-    } catch (_) {
-      return [];
-    }
-  }
-
-  static parseJuejinSearchJson(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const list: Object | undefined = root['data'];
-      if (!Array.isArray(list)) {
-        return out;
-      }
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length && out.length < 6; i++) {
-        const entry: Record<string, Object> = arr[i] as Record<string, Object>;
-        const model: Record<string, Object> | undefined = entry['result_model'] as Record<string, Object> | undefined;
-        const info: Record<string, Object> | undefined = model
-          ? (model['article_info'] as Record<string, Object> | undefined)
-          : undefined;
-        if (info === undefined || info === null) {
-          continue;
-        }
-        const title: string = PublicFeedFetcher.stripHtml(PublicFeedFetcher.safeStr(info['title']));
-        const brief: string = PublicFeedFetcher.stripHtml(PublicFeedFetcher.safeStr(info['brief_content']));
-        const combined: string = title + ' ' + brief;
-        if (title.length < 4 || !PublicFeedFetcher.isHitRelatedText(combined)) {
-          continue;
-        }
-        const artId: string = PublicFeedFetcher.safeStr(info['article_id']);
-        const ctimeSec: number = Number(info['ctime'] ?? 0);
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = artId.length > 0 ? 'juejin_' + artId : generateId('jj');
-        item.channel = 'gossip';
-        item.category = PublicFeedFetcher.classifyHitGossipCategory(combined);
-        item.title = title;
-        item.summary = brief.length > 6 ? brief.substring(0, 150) : title;
-        item.tags = ['稀土掘金'];
-        item.sourceName = '稀土掘金';
-        item.sourceUrl = artId.length > 0 ? 'https://juejin.cn/post/' + artId : 'https://juejin.cn/';
-        item.createdAt = ctimeSec > 0 ? ctimeSec * 1000 : Date.now() - i * 1000;
-        item.publishedAt = ctimeSec > 0 ? PublicFeedFetcher.formatDateMs(ctimeSec * 1000) : '近期';
-        item.heatScore = 70;
-        out.push(item);
-      }
-    } catch (_) {
-    }
-    return out;
-  }
-
-  // ==================== 通用解析器：RSS / Atom / 热榜 JSON / 校内 HTML ====================
-
+  /** 保留标准 RSS 2.0 / Atom 1.0 解析器以兼容用户自定义 RSS 订阅源 */
   static parseRssOrAtomXml(xml: string, sourceName: string, defaultCategory: string,
-    channel: string = 'realtime', baseHeat: number = 72): MarketIntelItem[] {
+    channel: string = 'campus', baseHeat: number = 74): MarketIntelItem[] {
     const out: MarketIntelItem[] = [];
-    if (xml.trim().length === 0) {
-      return out;
-    }
-    const isAtom: boolean = /<entry\b/i.test(xml) && !/<item\b/i.test(xml);
+    const isAtom: boolean = xml.includes('<entry') && !xml.includes('<item>');
     const blockRe: RegExp = isAtom ? /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi : /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
     let m: RegExpExecArray | null = blockRe.exec(xml);
-    let idx: number = 0;
-    while (m !== null && idx < 16) {
+    while (m !== null && out.length < 12) {
       const block: string = m[1];
       m = blockRe.exec(xml);
       const title: string = PublicFeedFetcher.extractXmlTag(block, 'title');
@@ -875,257 +1281,30 @@ export class PublicFeedFetcher {
       }
       let link: string = PublicFeedFetcher.extractXmlTag(block, 'link');
       if (link.length === 0) {
-        const hrefMatch: RegExpExecArray | null = /<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i.exec(block);
+        const hrefMatch: RegExpExecArray | null = /<link\b[^>]*href=["']([^"']+)["']/i.exec(block);
         if (hrefMatch !== null) {
-          link = PublicFeedFetcher.decodeEntities(hrefMatch[1].trim());
+          link = hrefMatch[1].trim();
         }
       }
-      const descRaw: string = PublicFeedFetcher.extractXmlTag(block, 'description') ||
-        PublicFeedFetcher.extractXmlTag(block, 'summary') ||
-        PublicFeedFetcher.extractXmlTag(block, 'content');
-      const summary: string = PublicFeedFetcher.stripHtml(descRaw).substring(0, 140);
-      const pubRaw: string = PublicFeedFetcher.extractXmlTag(block, 'pubDate') ||
-        PublicFeedFetcher.extractXmlTag(block, 'published') ||
-        PublicFeedFetcher.extractXmlTag(block, 'updated');
+      const desc: string = PublicFeedFetcher.stripHtml(
+        PublicFeedFetcher.extractXmlTag(block, isAtom ? 'summary' : 'description') ||
+        PublicFeedFetcher.extractXmlTag(block, 'content')
+      );
+      const pubDate: string = PublicFeedFetcher.extractXmlTag(block, isAtom ? 'updated' : 'pubDate');
 
       const item: MarketIntelItem = new MarketIntelItem();
-      item.id = 'rss_' + PublicFeedFetcher.hashStr(sourceName + '::' + (link.length > 0 ? link : title));
+      item.id = 'rss_' + PublicFeedFetcher.hashStr(link.length > 0 ? link : title);
       item.channel = channel;
       item.category = defaultCategory;
       item.title = title;
-      item.summary = summary.length > 6 ? summary : ('来自 ' + sourceName + ' 的最新公开更新。');
+      item.summary = desc.length > 0 ? (desc.length > 120 ? desc.substring(0, 120) + '…' : desc) : sourceName + ' 自定义订阅更新。';
+      item.sourceId = 'custom_rss';
       item.sourceName = sourceName;
+      item.sourceGroup = 'custom';
       item.sourceUrl = link;
-      const ms: number = Date.parse(pubRaw);
-      item.createdAt = !isNaN(ms) && ms > 0 ? ms : Date.now() - idx * 60000;
-      item.publishedAt = !isNaN(ms) && ms > 0 ? PublicFeedFetcher.formatDateMs(ms) : '最新';
-      item.heatScore = Math.max(55, baseHeat - idx);
-      out.push(item);
-      idx++;
-    }
-    return out;
-  }
-
-  static parseBilibiliPopular(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const data: Record<string, Object> | undefined = root['data'] as Record<string, Object> | undefined;
-      const list: Object | undefined = data ? data['list'] : undefined;
-      if (!Array.isArray(list)) {
-        return out;
-      }
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const title: string = PublicFeedFetcher.safeStr(r['title']);
-        if (title.length === 0) continue;
-        const bvid: string = PublicFeedFetcher.safeStr(r['bvid']);
-        const owner: Record<string, Object> | undefined = r['owner'] as Record<string, Object> | undefined;
-        const upName: string = owner ? PublicFeedFetcher.safeStr(owner['name']) : '';
-        const desc: string = PublicFeedFetcher.safeStr(r['desc']);
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = bvid.length > 0 ? 'bpop_' + bvid : generateId('bpop');
-        item.channel = 'realtime';
-        item.category = 'hot';
-        item.title = title;
-        item.summary = desc.length > 6 ? desc.substring(0, 120) : ('B站热门榜 · UP主：' + upName);
-        item.highlights = upName.length > 0 ? ['UP: ' + upName] : [];
-        item.sourceName = 'B站热门榜';
-        item.sourceUrl = bvid.length > 0 ? 'https://www.bilibili.com/video/' + bvid : 'https://www.bilibili.com/v/popular/all';
-        item.publishedAt = '实时热门';
-        item.heatScore = Math.max(70, 92 - i * 2);
-        item.createdAt = Date.now() - i * 1000;
-        out.push(item);
-      }
-    } catch (_) {
-    }
-    return out;
-  }
-
-  static parseBaiduHot(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const data: Record<string, Object> | undefined = root['data'] as Record<string, Object> | undefined;
-      const cards: Object | undefined = data ? data['cards'] : undefined;
-      if (!Array.isArray(cards) || (cards as Object[]).length === 0) return out;
-      const firstCard: Record<string, Object> = (cards as Object[])[0] as Record<string, Object>;
-      const contentArr: Object | undefined = firstCard['content'];
-      if (!Array.isArray(contentArr) || (contentArr as Object[]).length === 0) return out;
-      const innerObj: Record<string, Object> = (contentArr as Object[])[0] as Record<string, Object>;
-      const list: Object | undefined = innerObj['content'];
-      if (!Array.isArray(list)) return out;
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const word: string = PublicFeedFetcher.safeStr(r['word']);
-        if (word.length === 0) continue;
-        const desc: string = PublicFeedFetcher.safeStr(r['desc']);
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = 'bdhot_' + PublicFeedFetcher.hashStr(word);
-        item.channel = 'realtime';
-        item.category = 'hot';
-        item.title = word;
-        item.summary = desc.length > 4 ? desc.substring(0, 120) : '百度实时热搜榜单话题。';
-        item.sourceName = '百度实时热搜';
-        item.sourceUrl = PublicFeedFetcher.safeStr(r['appUrl'] ?? r['url']);
-        item.publishedAt = '实时热搜 #' + (i + 1).toString();
-        item.heatScore = Math.max(72, 95 - i * 2);
-        item.createdAt = Date.now() - i * 1000;
-        out.push(item);
-      }
-    } catch (_) {
-    }
-    return out;
-  }
-
-  static parseToutiaoHot(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const list: Object | undefined = root['data'];
-      if (!Array.isArray(list)) return out;
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const title: string = PublicFeedFetcher.safeStr(r['Title']);
-        if (title.length === 0) continue;
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = 'tthot_' + PublicFeedFetcher.safeStr(r['ClusterId'] ?? PublicFeedFetcher.hashStr(title));
-        item.channel = 'realtime';
-        item.category = 'hot';
-        item.title = title;
-        item.summary = '今日头条实时热榜话题。';
-        const hotVal: string = PublicFeedFetcher.safeStr(r['HotValue']);
-        if (hotVal.length > 0) {
-          item.highlights = ['热度 ' + PublicFeedFetcher.formatCount(Number(hotVal))];
-        }
-        item.sourceName = '今日头条热榜';
-        item.sourceUrl = PublicFeedFetcher.safeStr(r['Url']);
-        item.publishedAt = '热榜 #' + (i + 1).toString();
-        item.heatScore = Math.max(70, 94 - i * 2);
-        item.createdAt = Date.now() - i * 1000;
-        out.push(item);
-      }
-    } catch (_) {
-    }
-    return out;
-  }
-
-  static parseThePaperHot(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const data: Record<string, Object> | undefined = root['data'] as Record<string, Object> | undefined;
-      const list: Object | undefined = data ? data['hotNews'] : undefined;
-      if (!Array.isArray(list)) return out;
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const title: string = PublicFeedFetcher.safeStr(r['name']);
-        if (title.length === 0) continue;
-        const contId: string = PublicFeedFetcher.safeStr(r['contId']);
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = 'paper_' + (contId.length > 0 ? contId : PublicFeedFetcher.hashStr(title));
-        item.channel = 'realtime';
-        item.category = 'hot';
-        item.title = title;
-        item.summary = '澎湃新闻实时热榜资讯。';
-        item.sourceName = '澎湃热榜';
-        item.sourceUrl = contId.length > 0 ? 'https://www.thepaper.cn/newsDetail_forward_' + contId : 'https://www.thepaper.cn/';
-        item.publishedAt = PublicFeedFetcher.safeStr(r['pubTime'] ?? '近期');
-        item.heatScore = Math.max(68, 88 - i * 2);
-        item.createdAt = Date.now() - i * 1000;
-        out.push(item);
-      }
-    } catch (_) {
-    }
-    return out;
-  }
-
-  static parseZhihuDaily(rawJson: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    try {
-      const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
-      const list: Object | undefined = root['stories'];
-      if (!Array.isArray(list)) return out;
-      const arr: Object[] = list as Object[];
-      for (let i: number = 0; i < arr.length; i++) {
-        const r: Record<string, Object> = arr[i] as Record<string, Object>;
-        const title: string = PublicFeedFetcher.safeStr(r['title']);
-        if (title.length === 0) continue;
-        const item: MarketIntelItem = new MarketIntelItem();
-        item.id = 'zhd_' + PublicFeedFetcher.safeStr(r['id'] ?? PublicFeedFetcher.hashStr(title));
-        item.channel = 'realtime';
-        item.category = 'hot';
-        item.title = title;
-        const hint: string = PublicFeedFetcher.safeStr(r['hint']);
-        item.summary = hint.length > 0 ? hint : '知乎日报精选问答。';
-        item.sourceName = '知乎日报';
-        item.sourceUrl = PublicFeedFetcher.safeStr(r['url']);
-        item.publishedAt = '今日精选';
-        item.heatScore = 76;
-        item.createdAt = Date.now() - i * 1000;
-        out.push(item);
-      }
-    } catch (_) {
-    }
-    return out;
-  }
-
-  private static parseHitNewsHtml(html: string): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    const seen: Set<string> = new Set<string>();
-    const aRe: RegExp = /<a\b[^>]*href=["']([^"']+\/page\.htm[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    let m: RegExpExecArray | null = aRe.exec(html);
-    while (m !== null && out.length < 12) {
-      const href: string = m[1].trim();
-      const rawText: string = PublicFeedFetcher.stripHtml(m[2]);
-      m = aRe.exec(html);
-      if (rawText.length < 6) {
-        continue;
-      }
-      const fullUrl: string = href.startsWith('http')
-        ? href
-        : HIT_NEWS_BASE + (href.startsWith('/') ? href : '/' + href);
-      if (seen.has(fullUrl)) {
-        continue;
-      }
-      seen.add(fullUrl);
-      const item: MarketIntelItem = new MarketIntelItem();
-      item.id = 'hitnews_' + PublicFeedFetcher.hashStr(fullUrl);
-      item.channel = 'realtime';
-      item.category = 'campus';
-      item.title = rawText;
-      item.summary = '哈尔滨工业大学新闻网校内要闻。';
-      item.sourceName = '哈工大新闻网';
-      item.sourceUrl = fullUrl;
-      item.publishedAt = '校内要闻';
-      item.heatScore = 80;
+      item.publishedAt = pubDate.length > 0 ? pubDate.substring(0, 10) : '最新';
+      item.heatScore = baseHeat;
       item.createdAt = Date.now() - out.length * 1000;
-      out.push(item);
-    }
-    return out;
-  }
-
-  private static noticesToIntelItems(notices: GradNoticeItem[], fallbackSrc: string,
-    category: string, baseHeat: number): MarketIntelItem[] {
-    const out: MarketIntelItem[] = [];
-    for (let i: number = 0; i < notices.length; i++) {
-      const n: GradNoticeItem = notices[i];
-      const item: MarketIntelItem = new MarketIntelItem();
-      item.id = 'campus_' + PublicFeedFetcher.hashStr(n.url.length > 0 ? n.url : n.title);
-      item.channel = 'realtime';
-      item.category = category;
-      item.title = n.title;
-      item.summary = (n.source.length > 0 ? n.source : fallbackSrc) +
-        (n.date.length > 0 ? ' · 发布于 ' + n.date : '') + '。点击可查看完整通知。';
-      item.sourceName = n.source.length > 0 ? n.source : fallbackSrc;
-      item.sourceUrl = n.url;
-      item.publishedAt = n.date.length > 0 ? n.date : '最新';
-      item.heatScore = Math.max(72, baseHeat - i);
-      item.createdAt = Date.now() - i * 1000;
       out.push(item);
     }
     return out;
@@ -1137,11 +1316,6 @@ export class PublicFeedFetcher {
     const headers: Map<string, string> = new Map<string, string>();
     headers.set('User-Agent', DESKTOP_UA);
     headers.set('Accept', 'application/json, application/xml, text/xml, text/html, */*');
-    return PublicFeedFetcher.httpGetWithHeaders(url, headers, timeoutMs);
-  }
-
-  private static async httpGetWithHeaders(url: string, headers: Map<string, string>,
-    timeoutMs: number): Promise<HttpResp> {
     return PublicFeedFetcher.httpRequest(url, 'GET', headers, '', timeoutMs);
   }
 
@@ -1151,14 +1325,6 @@ export class PublicFeedFetcher {
     headers.set('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
     headers.set('Accept', 'application/json, text/plain, */*');
     return PublicFeedFetcher.httpRequest(url, 'POST', headers, formBody, timeoutMs);
-  }
-
-  private static async httpPostJson(url: string, jsonBody: string, timeoutMs: number): Promise<HttpResp> {
-    const headers: Map<string, string> = new Map<string, string>();
-    headers.set('User-Agent', DESKTOP_UA);
-    headers.set('Content-Type', 'application/json; charset=UTF-8');
-    headers.set('Accept', 'application/json, */*');
-    return PublicFeedFetcher.httpRequest(url, 'POST', headers, jsonBody, timeoutMs);
   }
 
   private static async httpRequest(url: string, method: string, headers: Map<string, string>,
@@ -1187,7 +1353,7 @@ export class PublicFeedFetcher {
       out.body = resp.toString() ?? '';
     } catch (e) {
       const be: BusinessError = e as BusinessError;
-      hilog.warn(DOMAIN, TAG, 'public feed fetch failed url=%{public}s code=%{public}d',
+      hilog.warn(DOMAIN, TAG, 'official feed fetch failed host=%{public}s code=%{public}d',
         PublicFeedFetcher.extractHost(url), be?.code ?? -1);
     } finally {
       if (session !== undefined) {
@@ -1198,6 +1364,21 @@ export class PublicFeedFetcher {
       }
     }
     return out;
+  }
+
+  private static sortableDateKey(publishedAt: string): string {
+    const m: RegExpExecArray | null = /(20\d{2})-(\d{1,2})-(\d{1,2})/.exec(publishedAt);
+    if (m !== null) {
+      const mm: string = m[2].length === 1 ? '0' + m[2] : m[2];
+      const dd: string = m[3].length === 1 ? '0' + m[3] : m[3];
+      return m[1] + '-' + mm + '-' + dd;
+    }
+    return '0000-00-00';
+  }
+
+  private static extractOrigin(url: string): string {
+    const m: RegExpExecArray | null = /^(https?:\/\/[^/]+)/i.exec(url);
+    return m !== null ? m[1] : HIT_NEWS_BASE;
   }
 
   private static extractXmlTag(block: string, tag: string): string {
@@ -1246,26 +1427,6 @@ export class PublicFeedFetcher {
       h = ((h << 5) - h + s.charCodeAt(i)) | 0;
     }
     return Math.abs(h).toString(36);
-  }
-
-  private static formatCount(n: number): string {
-    if (isNaN(n) || n <= 0) return '';
-    if (n >= 10000) {
-      return (n / 10000).toFixed(1) + '万';
-    }
-    return Math.round(n).toString();
-  }
-
-  private static formatDateMs(ms: number): string {
-    const d: Date = new Date(ms);
-    const y: string = d.getFullYear().toString();
-    const mm: string = (d.getMonth() + 1).toString().padStart(2, '0');
-    const dd: string = d.getDate().toString().padStart(2, '0');
-    const now: Date = new Date();
-    if (d.getFullYear() === now.getFullYear()) {
-      return mm + '-' + dd;
-    }
-    return y + '-' + mm + '-' + dd;
   }
 
   private static safeStr(v: Object | undefined): string {

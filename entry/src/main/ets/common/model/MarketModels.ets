@@ -1,18 +1,19 @@
 /**
- * MarketModels.ets — 「情报」三专栏（AI 实时信息 / 哈工大就业 / 校园吃瓜）数据模型与本地配置。
+ * MarketModels.ets — 哈工大官方全站检索、校内通知（含全部学部学院与职能部处）与硕博就业数据模型。
  *
- * 严格遵循纯本机配置与公开合规数据原则：
- *  - 所有 AI API Key、Model ID、自定义订阅源与专业关键词仅保存在用户设备本地；
- *  - 全部内置抓取源均为免登录公开网页、官方公开 JSON 接口或标准 RSS/Atom 订阅源。
+ * 设计原则：
+ *  1. 100% 聚焦哈尔滨工业大学官方网站（*.hit.edu.cn），彻底剔除无关校外新闻热榜与低质水贴；
+ *  2. 兼容「无 API Key 纯官方检索聚合」与「配置 Key 后 AI 读官方原文精准检索/划重点」双模式；
+ *  3. 完整内置校级核心、研究生院硕博专项、全校职能部处/异地研究院、全部学部与学院官网，并保留自由筛选与折叠例行水贴权限。
  */
 import { generateId } from './GradModels';
 
 export class MarketCategoryMeta {
-  code: string = 'other';
-  label: string = '综合情报';
+  code: string = 'campus';
+  label: string = '校园综合';
   shortLabel: string = '综合';
-  accentColor: string = '#2563EB';
-  softBgColor: string = '#EFF6FF';
+  accentColor: string = '#0A4DA2';
+  softBgColor: string = '#EBF3FF';
 
   constructor(code: string, label: string, shortLabel: string, accentColor: string, softBgColor: string) {
     this.code = code;
@@ -24,24 +25,16 @@ export class MarketCategoryMeta {
 }
 
 export const MARKET_CATEGORIES: MarketCategoryMeta[] = [
-  new MarketCategoryMeta('campus', '校内动态', '校内', '#0A4DA2', '#EBF3FF'),
-  new MarketCategoryMeta('hot', '全网热议', '热议', '#DC2626', '#FEF2F2'),
-  new MarketCategoryMeta('tech', '科技AI', '科技', '#2563EB', '#EFF6FF'),
-  new MarketCategoryMeta('perk', '福利工具', '福利', '#059669', '#ECFDF5'),
-  new MarketCategoryMeta('gossip', '吐槽吃瓜', '吃瓜', '#DB2777', '#FDF2F8'),
-  new MarketCategoryMeta('lianpei', '研究院/联培', '联培', '#7C3AED', '#F5F3FF'),
-  new MarketCategoryMeta('avoid', '避雷/实习', '避雷', '#EA580C', '#FFF7ED'),
-  new MarketCategoryMeta('mentor', '导师/科研', '导师', '#4F46E5', '#EEF2FF'),
-  new MarketCategoryMeta('trade', '二手生活', '生活', '#D97706', '#FFFBEB'),
-  new MarketCategoryMeta('dating', '交友搭子', '交友', '#9333EA', '#FAF5FF'),
-  new MarketCategoryMeta('other', '综合情报', '综合', '#475569', '#F1F5F9')
+  new MarketCategoryMeta('urgent', '封楼/紧急', '紧急', '#DC2626', '#FEF2F2'),
+  new MarketCategoryMeta('grad', '硕博培养', '硕博', '#0A4DA2', '#EBF3FF'),
+  new MarketCategoryMeta('award', '奖助/学术', '奖助', '#059669', '#ECFDF5'),
+  new MarketCategoryMeta('college', '学院/院所', '学院', '#7C3AED', '#F5F3FF'),
+  new MarketCategoryMeta('campus', '校级综合', '校级', '#2563EB', '#EFF6FF'),
+  new MarketCategoryMeta('routine', '例行/值班', '例行', '#64748B', '#F1F5F9')
 ];
 
-/** 专栏 1（AI 实时信息）主筛选分类 */
-export const REALTIME_FILTER_CODES: string[] = ['campus', 'hot', 'tech', 'perk', 'gossip', 'other'];
-
-/** 专栏 3（校园吃瓜）主筛选分类 */
-export const GOSSIP_FILTER_CODES: string[] = ['lianpei', 'gossip', 'mentor', 'avoid', 'trade'];
+/** 栏一（校内官方通知）主筛选分类（不含默认折叠的 routine，routine 由独立开关控制） */
+export const CAMPUS_FILTER_CODES: string[] = ['urgent', 'grad', 'award', 'college', 'campus'];
 
 export function getMarketCategoryMeta(code: string): MarketCategoryMeta {
   for (let i: number = 0; i < MARKET_CATEGORIES.length; i++) {
@@ -49,27 +42,33 @@ export function getMarketCategoryMeta(code: string): MarketCategoryMeta {
       return MARKET_CATEGORIES[i];
     }
   }
-  return MARKET_CATEGORIES[MARKET_CATEGORIES.length - 1];
+  return MARKET_CATEGORIES[4];
 }
 
 export class MarketIntelItem {
-  id: string = generateId('intel');
-  /** realtime | jobs | gossip */
-  channel: string = 'realtime';
-  /** campus | hot | tech | perk | gossip | lianpei | avoid | mentor | trade | dating | other */
-  category: string = 'other';
+  id: string = generateId('notice');
+  /** campus | jobs */
+  channel: string = 'campus';
+  /** urgent | grad | award | college | campus | routine */
+  category: string = 'campus';
   title: string = '';
   summary: string = '';
-  /** 关键提取字段，如：["📍 二校区", "⏰ 本周五截止", "🏛 国防重点"] */
+  /** 关键提取字段，如：["🏢 正心楼", "⏰ 12月18日 18:00-20日 20:00", "🎓 硕博研究生"] */
   highlights: string[] = [];
   tags: string[] = [];
-  sourceName: string = '公开情报源';
+  /** 所属官方源 ID（用于按来源精细筛选） */
+  sourceId: string = '';
+  sourceName: string = '今日哈工大';
+  /** core | grad | office | college | custom */
+  sourceGroup: string = 'core';
   sourceUrl: string = '';
   publishedAt: string = '';
-  /** 热度/重要度 0..100 */
-  heatScore: number = 65;
+  /** 重要度 0..100（urgent 95, grad 88, award 84, college 80, campus 74, routine 35） */
+  heatScore: number = 74;
   favorite: boolean = false;
-  /** 是否经过 AI 深度提炼（false 表示实时原始抓取流） */
+  /** 是否属于低优先例行通知（心理站值班表、帮扶认购、例行工会等） */
+  isRoutine: boolean = false;
+  /** 是否经过 AI 读原文提炼 */
   aiSummarized: boolean = false;
   createdAt: number = Date.now();
 }
@@ -81,7 +80,7 @@ export class MarketFeedMeta {
   totalFetched: number = 0;
 }
 
-/** 专栏 2：哈工大研究生就业条目（招聘信息 / 专场宣讲 / 就业公告） */
+/** 栏二：哈工大研究生就业条目（招聘信息 / 专场宣讲 / 就业公告） */
 export class HitJobItem {
   id: string = generateId('job');
   /** recruit | talk | notice */
@@ -108,19 +107,82 @@ export class HitJobItem {
   createdAt: number = Date.now();
 }
 
+/** 精准检索引用条目（对应哈工大官方原文） */
+export class OfficialSearchCitation {
+  index: number = 1;
+  title: string = '';
+  sourceName: string = '';
+  publishedAt: string = '';
+  url: string = '';
+  snippet: string = '';
+  fullText: string = '';
+  /** notice | job */
+  itemType: string = 'notice';
+}
+
+/** 校内精准检索结果（同时支持纯官方检索与可选 AI 读原文精准问答） */
+export class OfficialSearchResult {
+  query: string = '';
+  usedAi: boolean = false;
+  aiAnswer: string = '';
+  keyPoints: string[] = [];
+  citations: OfficialSearchCitation[] = [];
+  matchedNotices: MarketIntelItem[] = [];
+  matchedJobs: HitJobItem[] = [];
+  searchedAt: number = Date.now();
+  statusNote: string = '';
+}
+
+/** 单篇官方通知 / 招聘正文与可选 AI 划重点结果 */
+export class ArticleDetailDigest {
+  url: string = '';
+  title: string = '';
+  sourceName: string = '';
+  publishedAt: string = '';
+  plainText: string = '';
+  aiSummary: string = '';
+  targetAudience: string = '';
+  deadlineOrTime: string = '';
+  locationOrScope: string = '';
+  keyPoints: string[] = [];
+  aiGenerated: boolean = false;
+}
+
+export class SourceGroupMeta {
+  code: string = 'core';
+  label: string = '';
+  desc: string = '';
+
+  constructor(code: string, label: string, desc: string) {
+    this.code = code;
+    this.label = label;
+    this.desc = desc;
+  }
+}
+
+export const SOURCE_GROUPS: SourceGroupMeta[] = [
+  new SourceGroupMeta('core', '校级核心官方', '今日哈工大（多页）、研究生院总通知、研招网、后勤、图书馆'),
+  new SourceGroupMeta('grad', '研究生院硕博专项', '课程考试、培养开题中期、毕业答辩学位、奖助学金、出国与工程博士'),
+  new SourceGroupMeta('college', '全部学部与学院官网', '哈工大 32 个学部/学院官网及校内院部频道，按需勾选本学院或全选'),
+  new SourceGroupMeta('office', '全校职能部处与异地研究院', '学工、科研院、国际合作、保卫、财务、网信、校医院及郑/渝/苏/京研究院')
+];
+
 export class PublicSourceDef {
   id: string = '';
   name: string = '';
-  /** campus | hot | tech */
-  group: string = 'tech';
-  /** campus_html | json_api | rss */
-  kind: string = 'rss';
+  /** core | grad | college | office */
+  group: string = 'core';
+  /** today_category | today_taxonomy | hitgs_list | webplus_site | hit_news */
+  kind: string = 'webplus_site';
+  /** 主官方 URL */
   url: string = '';
-  defaultCategory: string = 'tech';
-  defaultEnabled: boolean = true;
+  /** 备选 / 联合抓取的今日哈工大院部频道 URL（提升覆盖率与稳定性） */
+  fallbackUrl: string = '';
+  defaultCategory: string = 'campus';
+  defaultEnabled: boolean = false;
 
   constructor(id: string, name: string, group: string, kind: string, url: string,
-    defaultCategory: string, defaultEnabled: boolean) {
+    defaultCategory: string, defaultEnabled: boolean, fallbackUrl: string = '') {
     this.id = id;
     this.name = name;
     this.group = group;
@@ -128,52 +190,164 @@ export class PublicSourceDef {
     this.url = url;
     this.defaultCategory = defaultCategory;
     this.defaultEnabled = defaultEnabled;
+    this.fallbackUrl = fallbackUrl;
   }
 }
 
-/** 实测国内免登录直连的公开情报源池（校内 + 校外热榜 + 科技社区） */
+/**
+ * 哈工大（本部）全部官方网站与全部学部学院权威清单（实测来自 www.hit.edu.cn 与 today.hit.edu.cn/departments）。
+ * 默认仅开启 10 个最高频校级 + 研院硕博核心源以保证 1~2 秒极速加载；其余所有学院与部处均可一键自由勾选。
+ */
 export const BUILTIN_PUBLIC_SOURCES: PublicSourceDef[] = [
-  // 校内公开源
-  new PublicSourceDef('today_hit_notice', '今日哈工大 · 公告', 'campus', 'campus_html',
+  // ==================== 1. 校级核心官方（7 个） ====================
+  new PublicSourceDef('today_hit_notice', '今日哈工大 · 公告公示', 'core', 'today_category',
     'https://today.hit.edu.cn/category/10', 'campus', true),
-  new PublicSourceDef('today_hit_news', '今日哈工大 · 快讯', 'campus', 'campus_html',
+  new PublicSourceDef('today_hit_news', '今日哈工大 · 新闻快讯', 'core', 'today_category',
     'https://today.hit.edu.cn/category/11', 'campus', true),
-  new PublicSourceDef('hitgs_notice', '哈工大研究生院', 'campus', 'campus_html',
-    'https://hitgs.hit.edu.cn/tzgg/list.htm', 'campus', true),
-  new PublicSourceDef('hit_news', '哈工大新闻网', 'campus', 'campus_html',
-    'https://news.hit.edu.cn/', 'campus', true),
+  new PublicSourceDef('hitgs_notice', '研究生院 · 通知公告', 'core', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/tzgg/list.htm', 'grad', true, 'https://today.hit.edu.cn/taxonomy/term/64'),
+  new PublicSourceDef('yzb_notice', '哈工大研招网', 'core', 'webplus_site',
+    'https://yzb.hit.edu.cn/', 'grad', true),
+  new PublicSourceDef('hqjt_notice', '总务处 / 后勤集团', 'core', 'webplus_site',
+    'https://hqjt.hit.edu.cn/', 'campus', true, 'https://today.hit.edu.cn/taxonomy/term/90'),
+  new PublicSourceDef('lib_notice', '哈工大图书馆', 'core', 'webplus_site',
+    'https://lib.hit.edu.cn/', 'campus', true, 'https://today.hit.edu.cn/taxonomy/term/84'),
+  new PublicSourceDef('hit_news', '哈工大新闻网', 'core', 'hit_news',
+    'https://news.hit.edu.cn/', 'campus', false),
 
-  // 校外全网实时热点
-  new PublicSourceDef('bilibili_hot', 'B站热门榜', 'hot', 'json_api',
-    'https://api.bilibili.com/x/web-interface/popular?ps=15&pn=1', 'hot', true),
-  new PublicSourceDef('baidu_hot', '百度实时热搜', 'hot', 'json_api',
-    'https://top.baidu.com/api/board?platform=wise&tab=realtime', 'hot', true),
-  new PublicSourceDef('toutiao_hot', '今日头条热榜', 'hot', 'json_api',
-    'https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc', 'hot', true),
-  new PublicSourceDef('thepaper_hot', '澎湃热榜', 'hot', 'json_api',
-    'https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar', 'hot', true),
-  new PublicSourceDef('zhihu_daily', '知乎日报', 'hot', 'json_api',
-    'https://news-at.zhihu.com/api/4/news/latest', 'hot', true),
+  // ==================== 2. 研究生院硕博专项分栏（8 个） ====================
+  new PublicSourceDef('hitgs_course', '研院 · 课程/考试/成绩', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2088/list.htm', 'grad', true),
+  new PublicSourceDef('hitgs_cultivate', '研院 · 培养/开题/中期', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2089/list.htm', 'grad', true),
+  new PublicSourceDef('hitgs_degree', '研院 · 毕业/答辩/学位', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2091/list.htm', 'grad', true),
+  new PublicSourceDef('hitgs_award', '研院 · 奖助学金/三助', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2090/list.htm', 'award', true),
+  new PublicSourceDef('hitgs_status', '研院 · 入学/注册/学籍', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2087/list.htm', 'grad', false),
+  new PublicSourceDef('hitgs_academic', '研院 · 学术交流/活动', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2092/list.htm', 'award', false),
+  new PublicSourceDef('hitgs_intl', '研院 · 国际交流/出国', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2093/list.htm', 'grad', false),
+  new PublicSourceDef('hitgs_engdoc', '研院 · 工程博士专项', 'grad', 'hitgs_list',
+    'https://hitgs.hit.edu.cn/2108/list.htm', 'grad', false),
 
-  // 校外科技 / AI / 社区论坛 / 福利工具 RSS
-  new PublicSourceDef('ithome_rss', 'IT之家', 'tech', 'rss',
-    'https://www.ithome.com/rss/', 'tech', true),
-  new PublicSourceDef('qbitai_rss', '量子位 AI', 'tech', 'rss',
-    'https://www.qbitai.com/feed', 'tech', true),
-  new PublicSourceDef('sspai_rss', '少数派', 'tech', 'rss',
-    'https://sspai.com/feed', 'perk', true),
-  new PublicSourceDef('juejin_rss', '稀土掘金', 'tech', 'rss',
-    'https://juejin.cn/rss', 'tech', true),
-  new PublicSourceDef('oschina_rss', 'OSCHINA 社区', 'tech', 'rss',
-    'https://www.oschina.net/news/rss', 'tech', true),
-  new PublicSourceDef('appinn_rss', '小众软件福利', 'tech', 'rss',
-    'https://www.appinn.com/feed/', 'perk', true),
-  new PublicSourceDef('ifanr_rss', '爱范儿', 'tech', 'rss',
-    'https://www.ifanr.com/feed', 'tech', false),
-  new PublicSourceDef('cnblogs_rss', '博客园', 'tech', 'rss',
-    'https://feed.cnblogs.com/blog/sitehome/rss', 'tech', false),
-  new PublicSourceDef('ruanyifeng_rss', '阮一峰周刊', 'tech', 'rss',
-    'https://www.ruanyifeng.com/blog/atom.xml', 'tech', false)
+  // ==================== 3. 哈工大全部学部与学院官网（32 个） ====================
+  new PublicSourceDef('col_sa', '航天学院', 'college', 'webplus_site',
+    'http://sa.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/87'),
+  new PublicSourceDef('col_sme', '机电工程学院', 'college', 'webplus_site',
+    'http://sme.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/50'),
+  new PublicSourceDef('col_mse', '材料科学与工程学院', 'college', 'webplus_site',
+    'http://mse.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/52'),
+  new PublicSourceDef('col_power', '能源科学与工程学院', 'college', 'webplus_site',
+    'http://power.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/54'),
+  new PublicSourceDef('col_hitee', '电气工程及自动化学院', 'college', 'webplus_site',
+    'http://hitee.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/56'),
+  new PublicSourceDef('col_seie', '电子与信息工程学院', 'college', 'webplus_site',
+    'http://seie.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/111'),
+  new PublicSourceDef('col_ise', '仪器科学与工程学院', 'college', 'webplus_site',
+    'http://ise.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/25311'),
+  new PublicSourceDef('col_computing', '计算学部', 'college', 'webplus_site',
+    'http://computing.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/60'),
+  new PublicSourceDef('col_sai', '人工智能学院', 'college', 'webplus_site',
+    'http://sai.hit.edu.cn/', 'college', false),
+  new PublicSourceDef('col_cys', '网络空间安全学院', 'college', 'webplus_site',
+    'http://cys.hit.edu.cn/', 'college', false),
+  new PublicSourceDef('col_math', '数学学院', 'college', 'webplus_site',
+    'http://math.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/58'),
+  new PublicSourceDef('col_physics', '物理学院', 'college', 'webplus_site',
+    'http://physics.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/25882'),
+  new PublicSourceDef('col_chemeng', '化工与化学学院', 'college', 'webplus_site',
+    'http://chemeng.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/121'),
+  new PublicSourceDef('col_life', '生命科学和医学学部', 'college', 'webplus_site',
+    'http://life.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/22966'),
+  new PublicSourceDef('col_med', '医学与健康学院', 'college', 'webplus_site',
+    'http://med.hit.edu.cn/', 'college', false),
+  new PublicSourceDef('col_civil', '土木工程学院', 'college', 'webplus_site',
+    'http://civil.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/53'),
+  new PublicSourceDef('col_env', '环境学院', 'college', 'webplus_site',
+    'http://env.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/22975'),
+  new PublicSourceDef('col_arch', '建筑与设计学院', 'college', 'webplus_site',
+    'http://arch.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/57'),
+  new PublicSourceDef('col_jtxy', '交通科学与工程学院', 'college', 'webplus_site',
+    'http://jtxy.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/59'),
+  new PublicSourceDef('col_som', '经济与管理学院', 'college', 'webplus_site',
+    'http://som.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/49'),
+  new PublicSourceDef('col_hbs', '商学院', 'college', 'webplus_site',
+    'http://hbs.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/33927'),
+  new PublicSourceDef('col_rwsk', '人文社科学部', 'college', 'webplus_site',
+    'http://rwskxb.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/35753'),
+  new PublicSourceDef('col_marx', '马克思主义学院', 'college', 'webplus_site',
+    'http://marx.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/22970'),
+  new PublicSourceDef('col_future', '未来技术学院', 'college', 'webplus_site',
+    'http://future.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/33139'),
+  new PublicSourceDef('col_nsee', '国家卓越工程师学院', 'college', 'webplus_site',
+    'http://nsee.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/40344'),
+  new PublicSourceDef('col_kt', '空天学院', 'college', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/40485', 'college', false),
+  new PublicSourceDef('col_wlg', '未来工学院', 'college', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/33270', 'college', false),
+  new PublicSourceDef('col_cie', '国际教育学院', 'college', 'webplus_site',
+    'http://cie.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/106'),
+  new PublicSourceDef('col_sce', '继续教育学院', 'college', 'webplus_site',
+    'http://sce.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/63'),
+  new PublicSourceDef('col_sisd', '深圳国际设计学院', 'college', 'webplus_site',
+    'http://sisd.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/33313'),
+  new PublicSourceDef('col_cxcy', '创新创业学院', 'college', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/40591', 'college', false),
+  new PublicSourceDef('col_tyb', '体育部', 'college', 'webplus_site',
+    'http://tyb.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/61'),
+
+  // ==================== 4. 全校职能部处与科研/异地研究院（24 个） ====================
+  new PublicSourceDef('off_xgb', '学生工作部（处）', 'office', 'webplus_site',
+    'https://xgb.hit.edu.cn/', 'campus', false, 'https://today.hit.edu.cn/taxonomy/term/74'),
+  new PublicSourceDef('off_keyan', '科学与工业技术研究院', 'office', 'webplus_site',
+    'http://keyan.hit.edu.cn/', 'award', false, 'https://today.hit.edu.cn/taxonomy/term/69'),
+  new PublicSourceDef('off_intl', '国际合作部（港澳台办）', 'office', 'webplus_site',
+    'http://international.hit.edu.cn/', 'grad', false, 'https://today.hit.edu.cn/taxonomy/term/31431'),
+  new PublicSourceDef('off_hituc', '本科生院', 'office', 'webplus_site',
+    'http://hituc.hit.edu.cn/', 'campus', false, 'https://today.hit.edu.cn/taxonomy/term/70'),
+  new PublicSourceDef('off_bwc', '保卫处', 'office', 'webplus_site',
+    'http://bwc.hit.edu.cn/', 'urgent', false, 'https://today.hit.edu.cn/taxonomy/term/76'),
+  new PublicSourceDef('off_cwc', '计划财务处', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/72', 'campus', false),
+  new PublicSourceDef('off_nic', '网络安全和信息化办公室', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/65', 'campus', false),
+  new PublicSourceDef('off_xyy', '校医院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/119', 'campus', false),
+  new PublicSourceDef('off_tw', '团委', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/92', 'campus', false),
+  new PublicSourceDef('off_hitcam', '分析测试中心', 'office', 'webplus_site',
+    'http://hitcam.hit.edu.cn/', 'award', false, 'https://today.hit.edu.cn/taxonomy/term/22974'),
+  new PublicSourceDef('off_lab', '实验室与设备管理处', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/25606', 'campus', false),
+  new PublicSourceDef('off_gzc', '国有资产与实验室管理部', 'office', 'webplus_site',
+    'https://gs.hit.edu.cn/', 'campus', false, 'https://today.hit.edu.cn/taxonomy/term/99'),
+  new PublicSourceDef('off_jjc', '基建处', 'office', 'webplus_site',
+    'http://cco.hit.edu.cn/', 'urgent', false, 'https://today.hit.edu.cn/taxonomy/term/82'),
+  new PublicSourceDef('off_office', '学校办公室', 'office', 'webplus_site',
+    'http://office.hit.edu.cn/', 'campus', false, 'https://today.hit.edu.cn/taxonomy/term/73'),
+  new PublicSourceDef('off_rsc', '人事处', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/67', 'campus', false),
+  new PublicSourceDef('off_dag', '档案馆', 'office', 'webplus_site',
+    'http://dag.hit.edu.cn/', 'campus', false, 'https://today.hit.edu.cn/taxonomy/term/78'),
+  new PublicSourceDef('off_xxgk', '信息公开网', 'office', 'webplus_site',
+    'http://xxgk.hit.edu.cn/', 'campus', false),
+  new PublicSourceDef('off_zz', '郑州高等研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/37771', 'college', false),
+  new PublicSourceDef('off_cq', '重庆高等研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/40409', 'college', false),
+  new PublicSourceDef('off_sz', '苏州高等研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/40571', 'college', false),
+  new PublicSourceDef('off_bj', '北京研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/40662', 'college', false),
+  new PublicSourceDef('off_space', '空间环境与物质科学研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/22971', 'college', false),
+  new PublicSourceDef('off_aero_inst', '航空研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/31085', 'college', false),
+  new PublicSourceDef('off_iat', '先进技术研究院', 'office', 'today_taxonomy',
+    'https://today.hit.edu.cn/taxonomy/term/36256', 'college', false)
 ];
 
 export function getDefaultEnabledSourceIds(): string[] {
@@ -184,6 +358,43 @@ export function getDefaultEnabledSourceIds(): string[] {
     }
   }
   return out;
+}
+
+export function getSourceIdsByGroup(group: string): string[] {
+  const out: string[] = [];
+  for (let i: number = 0; i < BUILTIN_PUBLIC_SOURCES.length; i++) {
+    if (BUILTIN_PUBLIC_SOURCES[i].group === group) {
+      out.push(BUILTIN_PUBLIC_SOURCES[i].id);
+    }
+  }
+  return out;
+}
+
+export function findPublicSourceById(id: string): PublicSourceDef | undefined {
+  for (let i: number = 0; i < BUILTIN_PUBLIC_SOURCES.length; i++) {
+    if (BUILTIN_PUBLIC_SOURCES[i].id === id) {
+      return BUILTIN_PUBLIC_SOURCES[i];
+    }
+  }
+  return undefined;
+}
+
+/** 清理旧版本遗留的非哈工大源 ID；若有效源为空则自动回退到默认校级+研院核心源 */
+export function sanitizeEnabledSourceIds(rawIds: string[]): string[] {
+  const validSet: Set<string> = new Set<string>();
+  for (let i: number = 0; i < BUILTIN_PUBLIC_SOURCES.length; i++) {
+    validSet.add(BUILTIN_PUBLIC_SOURCES[i].id);
+  }
+  const kept: string[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (let i: number = 0; i < rawIds.length; i++) {
+    const id: string = rawIds[i].trim();
+    if (validSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      kept.push(id);
+    }
+  }
+  return kept.length > 0 ? kept : getDefaultEnabledSourceIds();
 }
 
 export class MarketAiPreset {
@@ -201,7 +412,7 @@ export class MarketAiPreset {
 }
 
 export const MARKET_AI_PRESETS: MarketAiPreset[] = [
-  new MarketAiPreset('DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat', '性价比高，中文情报归纳准确'),
+  new MarketAiPreset('DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat', '性价比高，中文官方公文提炼准确'),
   new MarketAiPreset('通义千问 (百炼)', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus', '阿里云百炼 OpenAI 兼容接口'),
   new MarketAiPreset('硅基流动', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen2.5-72B-Instruct', '支持多种开源中文大模型'),
   new MarketAiPreset('火山方舟', 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-1-5-pro-32k-250115', '请将 Model ID 替换为你的推理接入点或模型名'),
@@ -220,33 +431,28 @@ export class MarketWebPreset {
 }
 
 export const MARKET_WEB_PRESETS: MarketWebPreset[] = [
-  new MarketWebPreset('今日哈工大', 'https://today.hit.edu.cn/'),
+  new MarketWebPreset('今日哈工大', 'https://today.hit.edu.cn/category/10'),
+  new MarketWebPreset('哈工大研究生院', 'https://hitgs.hit.edu.cn/tzgg/list.htm'),
   new MarketWebPreset('哈工大就业网', 'https://job.hit.edu.cn/'),
-  new MarketWebPreset('研究生院通知', 'https://hitgs.hit.edu.cn/tzgg/list.htm'),
-  new MarketWebPreset('IT之家', 'https://www.ithome.com/'),
-  new MarketWebPreset('少数派', 'https://sspai.com/'),
-  new MarketWebPreset('稀土掘金', 'https://juejin.cn/')
+  new MarketWebPreset('哈工大研招网', 'https://yzb.hit.edu.cn/'),
+  new MarketWebPreset('后勤集团', 'https://hqjt.hit.edu.cn/'),
+  new MarketWebPreset('哈工大图书馆', 'https://lib.hit.edu.cn/')
+];
+
+/** 快捷一键官方检索词 */
+export const QUICK_SEARCH_PRESETS: string[] = [
+  '正心楼封楼', '硕博答辩', '奖助学金', '寒假放假', '开题中期', '停水停电'
 ];
 
 export const DEFAULT_MARKET_WATCH_KEYWORDS: string[] = [
-  '哈工大', '力学', '机械', '航天', '联培', '补贴', '讲座', '奖学金', '实习', '避雷'
+  '封楼', '正心楼', '硕士', '博士', '答辩', '开题', '奖学金', '放假', '招聘', '宣讲'
 ];
 
-/** 专栏 2（哈工大就业）默认激活专业关键词 */
-export const DEFAULT_JOB_MAJORS: string[] = ['力学', '机械'];
-
-/** 专栏 2 快捷备选专业/方向关键词 */
-export const JOB_MAJOR_PRESETS: string[] = [
-  '力学', '机械', '航天', '仿真', 'CAE', '结构', '流体', '机器人', '材料', '控制', '车辆', '科研院所', '实习'
-];
-
-/** 专栏 3（校园吃瓜）默认关注方向关键词 */
-export const DEFAULT_GOSSIP_KEYWORDS: string[] = [
-  '联培', '郑州研究院', '重庆研究院', '苏州研究院', '导师', '避雷', '食堂', '宿舍', '实习'
-];
+/** 栏二（就业查询）默认关键词（留空表示默认展示全校最新硕博招聘与宣讲，不做专业限制） */
+export const DEFAULT_JOB_MAJORS: string[] = [];
 
 export const DEFAULT_MARKET_PROMPT_HINT: string =
-  '重点关注哈尔滨工业大学（本部）力学/机械方向研究生关心的校内通知、全网热点科技、科研/实习避雷与福利工具，自动过滤营销广告。';
+  '仅依据哈尔滨工业大学官方原文提炼信息，重点突出涉及硕博研究生、封楼/教室变动、培养答辩、奖助学金及招聘岗位的具体时间、地点、对象与截止日期。';
 
 export class MarketAiConfig {
   baseUrl: string = 'https://api.deepseek.com/v1';
@@ -254,24 +460,26 @@ export class MarketAiConfig {
   model: string = 'deepseek-chat';
   /** 可选自定义标准 JSON 订阅源 URL */
   feedUrl: string = '';
-  /** 可选订阅源鉴权 Header（如 Bearer your_token） */
+  /** 可选订阅源鉴权 Header */
   feedAuthHeader: string = '';
-  /** 内置网页提取默认打开的公开站点 */
-  marketWebUrl: string = 'https://today.hit.edu.cn/';
-  /** 关键词雷达（命中后高亮置顶） */
+  /** 内置官方网页默认打开地址 */
+  marketWebUrl: string = 'https://today.hit.edu.cn/category/10';
+  /** 关键词雷达（命中后高亮提示） */
   watchKeywords: string[] = DEFAULT_MARKET_WATCH_KEYWORDS.slice();
-  /** 自定义 AI 总结关注偏好 */
+  /** 自定义 AI 提炼偏好 */
   customPromptHint: string = DEFAULT_MARKET_PROMPT_HINT;
-  /** 专栏 1 启用的公开源 ID 列表 */
+  /** 已启用的哈工大官方源 ID 列表（可从 71 个官方与学院源自由勾选） */
   enabledSourceIds: string[] = getDefaultEnabledSourceIds();
-  /** 用户自定义的公开 RSS / Atom 链接列表 */
+  /** 用户自定义的额外校内/学院网页或 RSS 链接 */
   customRssUrls: string[] = [];
-  /** 专栏 2（哈工大就业）专业筛选关键词，默认力学/机械 */
-  jobMajorKeywords: string[] = DEFAULT_JOB_MAJORS.slice();
-  /** 专栏 2 是否优先筛选硕博研究生岗位 */
+  /** 栏二（就业查询）可选自定义筛选词（默认空，不按专业限制） */
+  jobMajorKeywords: string[] = [];
+  /** 栏二是否优先筛选硕博研究生岗位 */
   jobMasterOnly: boolean = true;
-  /** 专栏 3（校园吃瓜）关注关键词 */
-  gossipKeywords: string[] = DEFAULT_GOSSIP_KEYWORDS.slice();
+  /** 是否默认折叠各学院每周例行值班表/心理预约/消费帮扶等低优先水贴 */
+  hideRoutineNotices: boolean = true;
+  /** 配置了 API Key 时，是否在精准检索后自动运行 AI 读原文问答 */
+  enableAiSearch: boolean = true;
 
   hasAiReady(): boolean {
     return this.baseUrl.trim().length > 0 && this.apiKey.trim().length > 0 && this.model.trim().length > 0;

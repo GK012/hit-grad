@@ -4,7 +4,7 @@
  * 精简聚焦研究生的 5 大核心标签页：
  *  0. 今日：教学周、下一节课倒计时、今日课表时间轴、近期考试与科研待办快捷勾选
  *  1. 课表：本部研究生 12 节周课表网格、周次切换、课程详情/手动加课/删除、一键教务导入
- *  2. 情报：校园集市 AI 情报看板（八卦/二手/福利/婚恋分类总结、网页提取、粘贴归纳、自定义订阅源）
+ *  2. 校内：哈工大官方全站检索、校内官方通知（含全部学院/部处自由筛选与自动去水）与就业查询
  *  3. 教务：本部研究生双会话状态、导入课表、成绩绩点、考试科研待办、场地课表、校内通知与研究生入口
  *  4. 我的：多课表管理、同步至手机系统日历、导出 ICS 预览、会话诊断与退出登录
  */
@@ -324,7 +324,7 @@ struct Home {
       Row() {
         this.navItem(0, $r('sys.symbol.sun_max'), '今日');
         this.navItem(1, $r('sys.symbol.calendar'), '课表');
-        this.navItem(2, $r('sys.symbol.wand_and_stars'), '情报');
+        this.navItem(2, $r('sys.symbol.magnifyingglass'), '校内');
         this.navItem(3, $r('sys.symbol.graduationcap'), '教务');
         this.navItem(4, $r('sys.symbol.person'), '我的');
       }
