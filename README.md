@@ -13,7 +13,7 @@
   <a href="#-中文介绍">中文介绍</a> ·
   <a href="#-english-introduction">English</a> ·
   <a href="#-校内官方检索与就业查询v120">校内检索与就业 / Campus Hub</a> ·
-  <a href="#-下载-hap-与编译安装">下载与安装 / Download &amp; Build</a>
+  <a href="#-下载与安装">华为应用市场安装 &amp; 源码构建 / Install &amp; Build</a>
 </p>
 
 ---
@@ -74,14 +74,27 @@
 
 ---
 
-### 📦 下载 HAP 与编译安装
+### 📦 下载与安装
 
-#### 方式一：直接下载预编译 `.hap`（推荐自用安装）
+#### 方式一：华为应用市场「邀请测试」一键安装（最推荐，免自签名 · 支持手机/平板/PC）
+`工大研助手 v1.2.0` 已通过华为应用市场实机审核，支持 HarmonyOS NEXT 手机、平板与 PC（2in1），可直接通过官方邀请测试链接在华为应用市场安装并接收后续版本更新：
+
+- **官方邀请测试链接**：[点击加入华为应用市场邀请测试（v1.2.0）](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
+  ```text
+  https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY
+  ```
+- **安装步骤**：
+  1. 在 HarmonyOS NEXT 设备的**系统浏览器**中打开上方链接；
+  2. 点击 **「开始测试 / 接受邀请」** 并登录华为账号（如页面要求单独输入邀请码，填写 `7l3K6uIk9FY`）；
+  3. 页面会自动跳转至 **华为应用市场** 对应测试详情页，点击安装即可。
+- **说明**：当前邀请码名额 `10,000` 人，有效期至 `2027-01-14`；如到期失效请在 [Issues](https://github.com/GK012/hit-grad/issues) 留言刷新邀请码。
+
+#### 方式二：直接下载预编译 `.hap`（自签名安装）
 - 仓库内直链：[releases/HIT_Grad-1.2.0-unsigned.hap](releases/HIT_Grad-1.2.0-unsigned.hap)（Release 模式构建，未签名）
 - 或前往本仓库右侧 **[Releases](https://github.com/GK012/hit-grad/releases)** 下载对应版本的 `.hap` 安装包。
 - 使用 `hap_installer` 等鸿蒙自签名安装工具，登录自己的华为开发者账号自动签名后即可一键安装到 HarmonyOS NEXT 设备。
 
-#### 方式二：从源码编译调试（DevEco Studio 5.0+）
+#### 方式三：从源码编译调试（DevEco Studio 5.0+）
 - **环境要求**：DevEco Studio 5.0+（本仓库基线：`compileSdkVersion 26.0.0`，`compatibleSdkVersion 6.1.0(23)`），无第三方 ohpm 依赖。
 - **操作步骤**：
   1. 克隆仓库并在 DevEco Studio 中打开根目录。
@@ -116,8 +129,12 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
 - **Grades & GPA Calculator**: Term-filtered graduate grades, credit totals, weighted average, and 4.0-scale reference GPA with offline cache.
 - **System Calendar Sync & ICS Export**: Idempotent one-tap HarmonyOS Calendar sync (15-minute reminders) and `.ics` export.
 
-### Download Prebuilt HAP & Quick Start
+### Download & Quick Start
 
+- **Huawei AppGallery Early Access (Recommended — Phone / Tablet / PC, No Self-Signing)**:
+  Open the official invite link in your HarmonyOS NEXT system browser, accept the invitation, and install directly from Huawei AppGallery:
+  [https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
+  *(Invite code: `7l3K6uIk9FY`, valid until `2027-01-14`, up to 10,000 testers; open an Issue if it needs renewal.)*
 - **Prebuilt Unsigned HAP**: Download [releases/HIT_Grad-1.2.0-unsigned.hap](releases/HIT_Grad-1.2.0-unsigned.hap) (or from [GitHub Releases](https://github.com/GK012/hit-grad/releases)) and sign/install it onto your HarmonyOS NEXT device using `hap_installer` or DevEco Studio.
 - **Run unit tests (`21/21 passing`)**:
   ```powershell
