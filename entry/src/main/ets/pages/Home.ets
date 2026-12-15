@@ -2148,7 +2148,7 @@ struct Home {
                 }
               });
               this.actionRow({
-                title: '关于工大研助手', subtitle: 'v1.3.1 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
+                title: '关于工大研助手', subtitle: 'v1.3.2 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
                   this.openPage('pages/AboutPage');
                 }
               });

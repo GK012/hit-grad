@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "哈工大本部研究生专属校园与课表助手"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "工大研助手主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "工大研助手"
+    },
+    {
+      "name": "calendar_read_reason",
+      "value": "用于检查已同步到系统日历的课程日程，避免重复创建"
+    },
+    {
+      "name": "calendar_write_reason",
+      "value": "用于将研究生课表一键同步至系统日历"
+    }
+  ]
+}

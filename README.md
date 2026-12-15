@@ -41,7 +41,9 @@
 
 ---
 
-### ✨ v1.3.1 纯色白天 / 夜间模式与效率升级
+### ✨ v1.3.2 纯色白天 / 夜间模式与效率升级
+
+> v1.3.2 修复：补充 `zh_CN` 权限使用理由资源，满足华为 AGC 中文权限声明校验（此前包体仅默认资源被识别为 `en_US`，导致中文权限理由为空、测试版本无法提交）。
 
 1. **简洁纯色白天 / 夜间模式**
    - 去除渐变墙纸与彩色光斑，采用清晰易读的纯色背景与纯色卡片；「我的 → 外观主题」仅保留 `☀️ 白天模式` / `🌙 夜间模式` 一键切换，全应用文本、卡片、状态栏、原生悬浮底栏与半模态弹层自动适配并记住偏好。
@@ -106,7 +108,7 @@
 - **说明**：当前邀请码名额 `10,000` 人，有效期至 `2027-01-14`；如到期失效请在 [Issues](https://github.com/GK012/hit-grad/issues) 留言刷新邀请码。
 
 #### 方式二：直接下载预编译 `.hap`（自签名安装）
-- 仓库内直链：[releases/HIT_Grad-1.3.1-unsigned.hap](releases/HIT_Grad-1.3.1-unsigned.hap)（Release 模式构建，未签名）
+- 仓库内直链：[releases/HIT_Grad-1.3.2-unsigned.hap](releases/HIT_Grad-1.3.2-unsigned.hap)（Release 模式构建，未签名）
 - 或前往本仓库右侧 **[Releases](https://github.com/GK012/hit-grad/releases)** 下载对应版本的 `.hap` 安装包。
 - 使用 `hap_installer` 等鸿蒙自签名安装工具，登录自己的华为开发者账号自动签名后即可一键安装到 HarmonyOS NEXT 设备。
 
@@ -144,7 +146,8 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
 - **Fixed Dual-System Graduate Auth & Timetable Sync**: Automatic 3-step ArkWeb login pipeline (`i.hit.edu.cn` → `yjsgl` → pre-bridged `gcourse`) with in-page ArkWeb fallback when VPN verification hops occur.
 - **Grades & GPA Calculator**: Term-filtered graduate grades, credit totals, weighted average, and 4.0-scale reference GPA with offline cache.
 - **System Calendar Sync & ICS Export**: Idempotent one-tap HarmonyOS Calendar sync (15-minute reminders), `.ics` export/import, JSON backup/restore, and smart schedule entry.
-- **v1.3.1 Solid Light / Dark Theme & Workspace Upgrade**:
+- **v1.3.2 Solid Light / Dark Theme & Workspace Upgrade**:
+  - Fix: add `zh_CN` permission-reason resources so Huawei AGC can read the Chinese calendar permission reasons from the package (previously only the default resource was mapped to `en_US`, leaving the Chinese reason empty and blocking test submission).
   - Simple, high-contrast solid light / dark mode switch (with automatic app-wide resource theming and memory), clean solid cards, while keeping the native HarmonyOS immersive-material floating tab bar and native `bindSheet` system-material modals.
   - Capsule-glass / classic-grid timetable switching, course detail progress ring, class start/end weather (Open-Meteo), static HIT Main Campus building map navigation, Bento workbench (GPA ring, exams, tasks, empty classrooms), and BYOK/local smart schedule parsing.
 
@@ -154,7 +157,7 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
   Open the official invite link in your HarmonyOS NEXT system browser, accept the invitation, and install directly from Huawei AppGallery:
   [https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
   *(Invite code: `7l3K6uIk9FY`, valid until `2027-01-14`, up to 10,000 testers; open an Issue if it needs renewal.)*
-- **Prebuilt Unsigned HAP**: Download [releases/HIT_Grad-1.3.1-unsigned.hap](releases/HIT_Grad-1.3.1-unsigned.hap) (or from [GitHub Releases](https://github.com/GK012/hit-grad/releases)) and sign/install it onto your HarmonyOS NEXT device using `hap_installer` or DevEco Studio.
+- **Prebuilt Unsigned HAP**: Download [releases/HIT_Grad-1.3.2-unsigned.hap](releases/HIT_Grad-1.3.2-unsigned.hap) (or from [GitHub Releases](https://github.com/GK012/hit-grad/releases)) and sign/install it onto your HarmonyOS NEXT device using `hap_installer` or DevEco Studio.
 - **Run unit tests (`26/26 passing`)**:
   ```powershell
   $env:NODE_PATH = "<DevEco Studio>\plugins\codelinter\node_modules"
