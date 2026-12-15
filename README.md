@@ -99,9 +99,9 @@
 #### 方式一：华为应用市场「邀请测试」一键安装（最推荐，免自签名 · 支持手机/平板/PC）
 `工大研助手` 已通过华为应用市场实机审核，支持 HarmonyOS NEXT 手机、平板与 PC（2in1），可直接通过官方邀请测试链接在华为应用市场安装并接收版本更新：
 
-- **官方邀请测试链接**：[点击加入华为应用市场邀请测试](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
+- **官方邀请测试链接**：[点击加入华为应用市场邀请测试](https://appgallery.huawei.com/link/invite-test-wap?taskId=2ae0309059b6f3584047e8ce8b4bff89)
   ```text
-  https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY
+  https://appgallery.huawei.com/link/invite-test-wap?taskId=2ae0309059b6f3584047e8ce8b4bff89
   ```
 - **安装步骤**：
   1. 在 HarmonyOS NEXT 设备的**系统浏览器**中打开上方链接；
@@ -158,7 +158,7 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
 
 - **Huawei AppGallery Early Access (Recommended — Phone / Tablet / PC, No Self-Signing)**:
   Open the official invite link in your HarmonyOS NEXT system browser, accept the invitation, and install directly from Huawei AppGallery:
-  [https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
+  [https://appgallery.huawei.com/link/invite-test-wap?taskId=2ae0309059b6f3584047e8ce8b4bff89](https://appgallery.huawei.com/link/invite-test-wap?taskId=2ae0309059b6f3584047e8ce8b4bff89)
   *(Invite code: `7l3K6uIk9FY`, valid until `2027-01-14`, up to 10,000 testers; open an Issue if it needs renewal.)*
 - **Prebuilt Unsigned HAP**: Download [releases/HIT_Grad-1.3.2-unsigned.hap](releases/HIT_Grad-1.3.2-unsigned.hap) (or from [GitHub Releases](https://github.com/GK012/hit-grad/releases)) and sign/install it onto your HarmonyOS NEXT device using `hap_installer` or DevEco Studio.
 - **Run unit tests (`26/26 passing`)**:
