@@ -28,7 +28,7 @@ function load(file) {
   return mod.exports;
 }
 
-const { GradCourse, GradTimetable } = load('common/model/GradModels.ets');
+const { GradAppearanceConfig, GradCourse, GradTimetable } = load('common/model/GradModels.ets');
 const { GradTheme } = load('common/theme/GradTheme.ets');
 const { GradTimeUtils } = load('common/util/GradTimeUtils.ets');
 const { HitCampusMap } = load('feature/campus/HitCampusMap.ets');
@@ -143,7 +143,7 @@ test('SmartScheduleParser extracts exam and group meeting fields locally without
   assert.ok(taskDraft.note.includes('PPT'));
 });
 
-test('GradTheme computes course progress ring and resolves wallpaper & capsule palettes', () => {
+test('GradTheme computes course progress ring and resolves capsule palettes & light/dark mode', () => {
   const c = new GradCourse();
   c.name = '高等结构动力学';
   c.weeks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
@@ -152,9 +152,8 @@ test('GradTheme computes course progress ring and resolves wallpaper & capsule p
   assert.equal(prog.total, 16);
   assert.equal(prog.label, '13/16');
 
-  const wp = GradTheme.wallpaperById('iceblue');
-  assert.equal(wp.name, '冰雪哈工');
   const cap = GradTheme.capsuleStyle(c.name, 0, 0);
   assert.ok(cap.bgTop.startsWith('#'));
   assert.ok(cap.titleColor.startsWith('#'));
+  assert.equal(new GradAppearanceConfig().themeMode, 'light');
 });

@@ -584,7 +584,7 @@ export struct MarketIntelTab {
             .fontColor(this.statusIsError ? GradTheme.DANGER : GradTheme.PRIMARY)
             .width('100%')
             .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-            .backgroundColor(this.statusIsError ? '#FEF2F2' : GradTheme.PRIMARY_SOFT);
+            .backgroundColor(this.statusIsError ? GradTheme.DANGER_BG : GradTheme.PRIMARY_SOFT);
         }
 
         // 主内容滚动区
@@ -1023,7 +1023,7 @@ export struct MarketIntelTab {
           ForEach(CAMPUS_FILTER_CODES, (code: string) => {
             this.topicChipByCode(code);
           }, (code: string) => code);
-          this.topicChip('fav', '★ 收藏', '#D97706', '#FFFBEB');
+          this.topicChip('fav', '★ 收藏', GradTheme.WARNING, GradTheme.WARNING_BG);
         }
       }
       .scrollable(ScrollDirection.Horizontal)
@@ -1216,7 +1216,7 @@ export struct MarketIntelTab {
 
         Text(item.favorite ? '★' : '☆')
           .fontSize(16)
-          .fontColor(item.favorite ? '#D97706' : GradTheme.TEXT_MUTED)
+          .fontColor(item.favorite ? GradTheme.WARNING : GradTheme.TEXT_MUTED)
           .padding({ left: 4 })
           .onClick(() => {
             void this.toggleNoticeFavorite(item.id);
@@ -1259,8 +1259,8 @@ export struct MarketIntelTab {
         Row({ space: 4 }) {
           Text('命中关注：' + MarketIntelService.matchWatchKeywords(item, this.config.watchKeywords).slice(0, 3).join(' · '))
             .fontSize(10)
-            .fontColor('#B45309')
-            .backgroundColor('#FFFBEB')
+            .fontColor(GradTheme.WARNING)
+            .backgroundColor(GradTheme.WARNING_BG)
             .padding({ left: 7, right: 7, top: 2, bottom: 2 })
             .borderRadius(6);
         }
@@ -1273,7 +1273,7 @@ export struct MarketIntelTab {
     .borderRadius(14)
     .border({
       width: item.category === 'urgent' ? 1 : 0,
-      color: item.category === 'urgent' ? '#FECACA' : Color.Transparent
+      color: item.category === 'urgent' ? GradTheme.DANGER : Color.Transparent
     })
     .onClick(() => {
       void this.openOfficialDetail(item.title, item.sourceName, item.publishedAt, item.sourceUrl, item.summary);
@@ -1441,8 +1441,8 @@ export struct MarketIntelTab {
         Text(job.kind === 'talk' ? '宣讲会' : (job.kind === 'notice' ? '公告' : '招聘'))
           .fontSize(10)
           .fontWeight(FontWeight.Bold)
-          .fontColor(job.kind === 'talk' ? '#7C3AED' : (job.kind === 'notice' ? '#0A4DA2' : '#059669'))
-          .backgroundColor(job.kind === 'talk' ? '#F5F3FF' : (job.kind === 'notice' ? '#EBF3FF' : '#ECFDF5'))
+          .fontColor(job.kind === 'talk' ? GradTheme.PRIMARY : (job.kind === 'notice' ? GradTheme.PRIMARY : GradTheme.SUCCESS))
+          .backgroundColor(job.kind === 'talk' ? GradTheme.PRIMARY_SOFT : (job.kind === 'notice' ? GradTheme.PRIMARY_SOFT : GradTheme.SUCCESS_BG))
           .padding({ left: 7, right: 7, top: 2, bottom: 2 })
           .borderRadius(6);
 
@@ -1450,16 +1450,16 @@ export struct MarketIntelTab {
           Text('国防重点')
             .fontSize(10)
             .fontWeight(FontWeight.Bold)
-            .fontColor('#DC2626')
-            .backgroundColor('#FEF2F2')
+            .fontColor(GradTheme.DANGER)
+            .backgroundColor(GradTheme.DANGER_BG)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(6);
         }
         if (job.isCentralSoe) {
           Text('央企')
             .fontSize(10)
-            .fontColor('#B45309')
-            .backgroundColor('#FFFBEB')
+            .fontColor(GradTheme.WARNING)
+            .backgroundColor(GradTheme.WARNING_BG)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(6);
         }
@@ -1472,7 +1472,7 @@ export struct MarketIntelTab {
 
         Text(job.favorite ? '★' : '☆')
           .fontSize(16)
-          .fontColor(job.favorite ? '#D97706' : GradTheme.TEXT_MUTED)
+          .fontColor(job.favorite ? GradTheme.WARNING : GradTheme.TEXT_MUTED)
           .padding({ left: 4 })
           .onClick(() => {
             void this.toggleJobFavorite(job.id);
@@ -1502,8 +1502,8 @@ export struct MarketIntelTab {
           ForEach(job.matchedMajors, (m: string) => {
             Text('匹配 · ' + m)
               .fontSize(10)
-              .fontColor('#059669')
-              .backgroundColor('#ECFDF5')
+              .fontColor(GradTheme.SUCCESS)
+              .backgroundColor(GradTheme.SUCCESS_BG)
               .padding({ left: 7, right: 7, top: 2, bottom: 2 })
               .borderRadius(6);
           }, (m: string) => m);
@@ -1590,7 +1590,7 @@ export struct MarketIntelTab {
                 if (this.detailDigest.deadlineOrTime.length > 0) {
                   Text('⏰ 关键时间：' + this.detailDigest.deadlineOrTime)
                     .fontSize(12)
-                    .fontColor('#DC2626');
+                    .fontColor(GradTheme.DANGER);
                 }
                 if (this.detailDigest.locationOrScope.length > 0) {
                   Text('📍 地点/范围：' + this.detailDigest.locationOrScope)

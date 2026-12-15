@@ -1,49 +1,11 @@
 /**
- * GradTheme.ets — 工大研助手 v1.3.0 视觉主题、弥散渐变墙纸、胶囊玻璃配色与课程进度计算。
+ * GradTheme.ets — 工大研助手视觉主题：纯色白天/夜间模式、课程胶囊配色与课程进度计算。
  */
 import { GradCourse } from '../model/GradModels';
 
 export const STATUS_BAR_KEY: string = 'grad_status_bar_vp';
 export const NAV_BAR_KEY: string = 'grad_nav_bar_vp';
 export const DATA_REVISION_KEY: string = 'grad_data_revision';
-
-export class WallpaperPreset {
-  id: string = 'aurora';
-  name: string = '极光蓝紫';
-  subtitle: string = '通透弥散玻璃感';
-  startColor: string = '#DCE8FF';
-  midColor: string = '#EEF0FF';
-  endColor: string = '#FCE8F3';
-  glassCardBg: string = '#CCFFFFFF';
-  glassBarBg: string = '#E6FFFFFF';
-  previewDot: string = '#6366F1';
-  /** 墙纸上的三团弥散光斑（液态玻璃需要有色彩变化的背景，模糊才看得出来） */
-  orbA: string = '#A78BFA';
-  orbB: string = '#60A5FA';
-  orbC: string = '#F472B6';
-  /** 玻璃材质着色（叠加在背景模糊之上） */
-  glassTint: string = '#47FFFFFF';
-
-  constructor(id: string, name: string, subtitle: string,
-    startColor: string, midColor: string, endColor: string,
-    glassCardBg: string, glassBarBg: string, previewDot: string,
-    orbA: string = '#A78BFA', orbB: string = '#60A5FA', orbC: string = '#F472B6',
-    glassTint: string = '#47FFFFFF') {
-    this.id = id;
-    this.name = name;
-    this.subtitle = subtitle;
-    this.startColor = startColor;
-    this.midColor = midColor;
-    this.endColor = endColor;
-    this.glassCardBg = glassCardBg;
-    this.glassBarBg = glassBarBg;
-    this.previewDot = previewDot;
-    this.orbA = orbA;
-    this.orbB = orbB;
-    this.orbC = orbC;
-    this.glassTint = glassTint;
-  }
-}
 
 export class CapsuleColorStyle {
   bgTop: string = '#E8DCFF';
@@ -104,18 +66,6 @@ export class GradTheme {
   /** 玻璃内部的二级胶囊/小块（玻璃上的玻璃） */
   static readonly GLASS_INNER: string = '#26FFFFFF';
 
-  /** 弥散渐变墙纸预设：底色渐变 + 三团高饱和光斑，保证玻璃模糊有可见的色彩流动 */
-  static readonly WALLPAPERS: WallpaperPreset[] = [
-    new WallpaperPreset('aurora', '极光蓝紫', '蓝紫粉弥散光斑', '#A5B4FC', '#C4B5FD', '#F9A8D4',
-      '#1FFFFFFF', '#1AFFFFFF', '#6366F1', '#7C3AED', '#2563EB', '#EC4899', '#1FFFFFFF'),
-    new WallpaperPreset('iceblue', '冰雪哈工', '冰川蓝青光斑', '#93C5FD', '#7DD3FC', '#99F6E4',
-      '#1FFFFFFF', '#1AFFFFFF', '#0A4DA2', '#2563EB', '#0891B2', '#6366F1', '#1FFFFFFF'),
-    new WallpaperPreset('warm', '暖霞流光', '桃杏暖紫光斑', '#FDBA74', '#FDA4AF', '#D8B4FE',
-      '#1FFFFFFF', '#1AFFFFFF', '#EA580C', '#F43F5E', '#EC4899', '#9333EA', '#1FFFFFFF'),
-    new WallpaperPreset('minimal', '极简雾白', '低干扰灰蓝光斑', '#CBD5E1', '#E2E8F0', '#C7D2FE',
-      '#59FFFFFF', '#4DFFFFFF', '#64748B', '#94A3B8', '#818CF8', '#CBD5E1', '#59FFFFFF')
-  ];
-
   /** 给 #RRGGBB 加透明度（alphaHex 如 'CC'）；已带透明度的 #AARRGGBB 会替换透明度。 */
   static withAlpha(hex: string, alphaHex: string): string {
     if (hex.length === 7) {
@@ -154,15 +104,6 @@ export class GradTheme {
     new CapsuleColorStyle('#FEF0C3', '#FFF6D8', '#FCD34D', '#78350F', '#965A2B', '#D97706'),
     new CapsuleColorStyle('#E2E8F8', '#EEF2FF', '#94A3B8', '#1E293B', '#475569', '#334155')
   ];
-
-  static wallpaperById(id: string): WallpaperPreset {
-    for (let i: number = 0; i < GradTheme.WALLPAPERS.length; i++) {
-      if (GradTheme.WALLPAPERS[i].id === id) {
-        return GradTheme.WALLPAPERS[i];
-      }
-    }
-    return GradTheme.WALLPAPERS[0];
-  }
 
   static colorIndexFor(courseName: string, explicitIndex: number = -1, seed: number = 0): number {
     const len: number = GradTheme.COURSE_PALETTE.length;

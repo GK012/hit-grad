@@ -622,8 +622,8 @@ export class GradStorage {
     }
     try {
       const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
-      const wp: string = String(rec['wallpaperId'] ?? '').trim();
-      if (wp.length > 0) cfg.wallpaperId = wp;
+      const tm: string = String(rec['themeMode'] ?? '').trim();
+      if (tm === 'light' || tm === 'dark') cfg.themeMode = tm;
       const st: string = String(rec['timetableStyle'] ?? '').trim();
       if (st === 'capsule' || st === 'classic') cfg.timetableStyle = st;
       const pal: string = String(rec['paletteStyle'] ?? '').trim();

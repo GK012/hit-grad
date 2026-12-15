@@ -1,4 +1,4 @@
-import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { display, window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DATA_REVISION_KEY, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradTheme';
@@ -18,6 +18,17 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     this.setupWindow(windowStage);
+    void this.loadMainContent(windowStage);
+  }
+
+  private async loadMainContent(windowStage: window.WindowStage): Promise<void> {
+    try {
+      await GradStorage.getInstance().init(this.context);
+      const appearance = await GradStorage.getInstance().loadAppearance();
+      this.context.getApplicationContext().setColorMode(appearance.themeMode === 'dark' ?
+        ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+    } catch (_) {
+    }
     windowStage.loadContent('pages/Home', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'Failed to load Home: %{public}s', JSON.stringify(err));

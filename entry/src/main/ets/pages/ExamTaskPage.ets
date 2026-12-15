@@ -19,8 +19,7 @@ import { GradStorage } from '../common/store/GradStorage';
 import {
   GradTheme,
   NAV_BAR_KEY,
-  STATUS_BAR_KEY,
-  WallpaperPreset
+  STATUS_BAR_KEY
 } from '../common/theme/GradTheme';
 import { HitBuildingInfo, HitCampusMap } from '../feature/campus/HitCampusMap';
 import { SmartScheduleDraft, SmartScheduleParser } from '../feature/campus/SmartScheduleParser';
@@ -80,10 +79,6 @@ struct ExamTaskPage {
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     await this.reload();
-  }
-
-  private currentWallpaper(): WallpaperPreset {
-    return GradTheme.wallpaperById(this.appearance.wallpaperId);
   }
 
   private async reload(): Promise<void> {
@@ -254,14 +249,7 @@ struct ExamTaskPage {
       Column()
         .width('100%')
         .height('100%')
-        .linearGradient({
-          angle: 145,
-          colors: [
-            [this.currentWallpaper().startColor, 0.0],
-            [this.currentWallpaper().midColor, 0.48],
-            [this.currentWallpaper().endColor, 1.0]
-          ]
-        });
+        .backgroundColor(GradTheme.BG);
 
       Column() {
         // 顶栏
@@ -273,7 +261,7 @@ struct ExamTaskPage {
           }
           .width(36)
           .height(36)
-          .backgroundColor(this.currentWallpaper().glassCardBg)
+          .backgroundColor(GradTheme.SURFACE)
           .onClick(() => {
             this.getUIContext().getRouter().back();
           });
@@ -288,8 +276,8 @@ struct ExamTaskPage {
             .fontSize(12)
             .height(32)
             .padding({ left: 10, right: 10 })
-            .fontColor('#4F46E5')
-            .backgroundColor('#EBF0FF')
+            .fontColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_SOFT)
             .borderRadius(16)
             .onClick(() => {
               this.showSmartPanel = !this.showSmartPanel;
@@ -381,8 +369,8 @@ struct ExamTaskPage {
                   }
                   .width('100%')
                   .padding(14)
-                  .backgroundColor(this.currentWallpaper().glassCardBg)
-                  .border({ width: 1, color: '#AAFFFFFF' })
+          .backgroundColor(GradTheme.SURFACE)
+          .border({ width: 0.8, color: GradTheme.DIVIDER })
                   .borderRadius(16);
                 }, (task: GradTaskItem) => task.id + '_' + String(task.completed));
               }
@@ -442,8 +430,8 @@ struct ExamTaskPage {
                   }
                   .width('100%')
                   .padding(14)
-                  .backgroundColor(this.currentWallpaper().glassCardBg)
-                  .border({ width: 1, color: '#AAFFFFFF' })
+          .backgroundColor(GradTheme.SURFACE)
+          .border({ width: 0.8, color: GradTheme.DIVIDER })
                   .borderRadius(16);
                 }, (exam: GradExamItem) => exam.id);
               }
@@ -471,16 +459,16 @@ struct ExamTaskPage {
         Text('✨ 一句话智能录入')
           .fontSize(14.5)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#3730A3')
+          .fontColor(GradTheme.PRIMARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1);
         Text(this.aiConfig.hasAiReady() ? 'BYOK AI + 本地双引擎' : '零 Key 本地规则引擎')
           .fontSize(10.5)
-          .fontColor('#4F46E5')
+          .fontColor(GradTheme.PRIMARY)
           .padding({ left: 7, right: 7, top: 3, bottom: 3 })
           .borderRadius(10)
-          .backgroundColor('#E0E7FF');
+          .backgroundColor(GradTheme.PRIMARY_SOFT);
       }
       .width('100%');
 
@@ -490,7 +478,7 @@ struct ExamTaskPage {
       })
         .height(84)
         .fontSize(13)
-        .backgroundColor('#EEFFFFFF')
+        .backgroundColor(GradTheme.SURFACE_ALT)
         .borderRadius(12)
         .onChange((v: string) => {
           this.smartInputText = v;
@@ -507,7 +495,7 @@ struct ExamTaskPage {
             .width('100%')
             .padding({ left: 10, right: 10, top: 6, bottom: 6 })
             .borderRadius(10)
-            .backgroundColor('#B8FFFFFF')
+            .backgroundColor(GradTheme.SURFACE_ALT)
             .onClick(() => {
               this.smartInputText = ex;
             });
@@ -518,7 +506,7 @@ struct ExamTaskPage {
       if (this.smartStatusTip.length > 0) {
         Text((this.smartUsedAi ? '🤖 ' : '⚡ ') + this.smartStatusTip)
           .fontSize(11.5)
-          .fontColor('#4338CA');
+          .fontColor(GradTheme.PRIMARY);
       }
 
       Row({ space: 8 }) {
@@ -526,7 +514,7 @@ struct ExamTaskPage {
           .height(38)
           .fontSize(12.5)
           .fontColor(GradTheme.PRIMARY)
-          .backgroundColor('#E6F0FC')
+          .backgroundColor(GradTheme.PRIMARY_SOFT)
           .borderRadius(12)
           .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
             if (result === PasteButtonOnClickResult.SUCCESS) {
@@ -542,7 +530,7 @@ struct ExamTaskPage {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor('#4F46E5')
+          .backgroundColor(GradTheme.PRIMARY)
           .borderRadius(12)
           .enabled(!this.smartParsing)
           .onClick(() => {
@@ -554,11 +542,8 @@ struct ExamTaskPage {
     .width('100%')
     .padding(14)
     .borderRadius(18)
-    .linearGradient({
-      angle: 135,
-      colors: [['#EEF2FF', 0.0], ['#F5F3FF', 1.0]]
-    })
-    .border({ width: 1, color: '#C7D2FE' });
+    .backgroundColor(GradTheme.SURFACE)
+    .border({ width: 0.8, color: GradTheme.DIVIDER });
   }
 
   @Builder
@@ -579,7 +564,7 @@ struct ExamTaskPage {
         .fontSize(14)
         .fontWeight(FontWeight.Medium)
         .fontColor(Color.White)
-        .backgroundColor('#2563EB')
+        .backgroundColor(GradTheme.PRIMARY)
         .borderRadius(21)
         .onClick(() => {
           this.showSmartPanel = true;
@@ -590,7 +575,7 @@ struct ExamTaskPage {
         .height(40)
         .fontSize(13.5)
         .fontColor(GradTheme.TEXT)
-        .backgroundColor('#CCFFFFFF')
+        .backgroundColor(GradTheme.SURFACE_ALT)
         .borderRadius(20)
         .onClick(() => {
           if (this.activeSegment === 0) {
@@ -604,8 +589,8 @@ struct ExamTaskPage {
     .padding(22)
     .margin({ top: 12 })
     .borderRadius(20)
-    .backgroundColor(this.currentWallpaper().glassCardBg)
-    .border({ width: 1, color: '#AAFFFFFF' })
+    .backgroundColor(GradTheme.SURFACE)
+    .border({ width: 0.8, color: GradTheme.DIVIDER })
     .alignItems(HorizontalAlign.Center);
   }
 
@@ -619,7 +604,7 @@ struct ExamTaskPage {
       .height(36)
       .layoutWeight(1)
       .borderRadius(18)
-      .backgroundColor(this.activeSegment === idx ? GradTheme.PRIMARY : this.currentWallpaper().glassCardBg)
+      .backgroundColor(this.activeSegment === idx ? GradTheme.PRIMARY : GradTheme.SURFACE)
       .onClick(() => {
         this.activeSegment = idx;
       });
@@ -683,8 +668,8 @@ struct ExamTaskPage {
     }
     .width('100%')
     .padding(14)
-    .backgroundColor(this.currentWallpaper().glassCardBg)
-    .border({ width: 1, color: '#AAFFFFFF' })
+    .backgroundColor(GradTheme.SURFACE)
+    .border({ width: 0.8, color: GradTheme.DIVIDER })
     .borderRadius(18);
   }
 
@@ -753,8 +738,8 @@ struct ExamTaskPage {
     }
     .width('100%')
     .padding(14)
-    .backgroundColor(this.currentWallpaper().glassCardBg)
-    .border({ width: 1, color: '#AAFFFFFF' })
+    .backgroundColor(GradTheme.SURFACE)
+    .border({ width: 0.8, color: GradTheme.DIVIDER })
     .borderRadius(18);
   }
 }
