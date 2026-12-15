@@ -7,7 +7,7 @@
 
 export class ComplianceConfig {
   static readonly APP_NAME: string = '工大研助手';
-  static readonly APP_VERSION: string = '1.1.0';
+  static readonly APP_VERSION: string = '1.3.0';
   static readonly BUNDLE_NAME: string = 'com.gongz.hitgrad';
   static readonly DEVELOPER_NAME: string = '个人开发者（GK012）';
   static readonly CONTACT_EMAIL: string = '272921321+GK012@users.noreply.github.com';
@@ -16,7 +16,7 @@ export class ComplianceConfig {
   /** 完成工信部移动互联网应用程序备案后填入，例如：黑ICP备XXXXXXXX号-1A */
   static readonly ICP_FILING_NUMBER: string = '待完成工信部 App 备案后填入';
   static readonly MIIT_BEIAN_URL: string = 'https://beian.miit.gov.cn/';
-  static readonly UPDATED_DATE: string = '2026-12-14';
+  static readonly UPDATED_DATE: string = '2026-12-15';
 }
 
 export class ComplianceSection {

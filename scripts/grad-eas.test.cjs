@@ -320,7 +320,7 @@ test('isGcourseNoAuthPage and fetchTerms classify /to-welcome and stale yjsgl as
   });
 
   const session = new GradSession();
-  session.studentId = '26S118112';
+  session.studentId = '24S000001';
   session.yjsglCookies.set('JSESSIONID', 'stale-yjsgl');
   session.gcourseCookies.set('JSESSIONID', 'stale-gcourse');
 

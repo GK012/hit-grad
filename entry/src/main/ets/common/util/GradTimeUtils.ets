@@ -1,7 +1,7 @@
 /**
  * GradTimeUtils.ets — 教学周、日期时间、倒计时与 ICS 课表导出工具。
  */
-import { BellPeriod, defaultBenbuGradSchedule, GradCourse, GradTimetable } from '../model/GradModels';
+import { BellPeriod, defaultBenbuGradSchedule, generateId, GradCourse, GradTimetable } from '../model/GradModels';
 
 export const WEEKDAY_SHORT: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 export const WEEKDAY_FULL: string[] = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -211,4 +211,189 @@ export class GradTimeUtils {
   private static escapeIcs(text: string): string {
     return text.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
   }
+
+  private static unescapeIcs(text: string): string {
+    return text.replace(/\\n/g, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\').trim();
+  }
+
+  /**
+   * 从标准 iCalendar (.ics) 文本解析并导入为 GradTimetable。
+   * 支持折叠行、DTSTART/DTEND（本地时间或 Z 时间）、SUMMARY、LOCATION、DESCRIPTION 教师提取，
+   * 并自动将同名同节次事件归并为周次列表。
+   */
+  static importFromIcs(rawIcs: string, fallbackName: string = 'ICS 导入课表'): GradTimetable {
+    const tt: GradTimetable = new GradTimetable();
+    tt.id = generateId('tt');
+    tt.name = fallbackName;
+    tt.updatedAt = Date.now();
+
+    // 展开 RFC 5545 折叠行（CRLF + 空格/制表符）
+    const unfolded: string = rawIcs.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
+    const lines: string[] = unfolded.split(/\r?\n/);
+
+    const periods: BellPeriod[] = defaultBenbuGradSchedule();
+    const rawEvents: IcsParsedEvent[] = [];
+    let inEvent: boolean = false;
+    let cur: IcsParsedEvent | undefined = undefined;
+
+    for (let i: number = 0; i < lines.length; i++) {
+      const line: string = lines[i].trim();
+      if (line.length === 0) continue;
+      if (line.startsWith('X-WR-CALNAME:')) {
+        const calName: string = GradTimeUtils.unescapeIcs(line.substring('X-WR-CALNAME:'.length));
+        if (calName.length > 0) tt.name = calName;
+        continue;
+      }
+      if (line === 'BEGIN:VEVENT') {
+        inEvent = true;
+        cur = new IcsParsedEvent();
+        continue;
+      }
+      if (line === 'END:VEVENT') {
+        if (cur !== undefined && cur.summary.length > 0 && cur.startMs > 0) {
+          rawEvents.push(cur);
+        }
+        inEvent = false;
+        cur = undefined;
+        continue;
+      }
+      if (!inEvent || cur === undefined) continue;
+      const colonIdx: number = line.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const keyPart: string = line.substring(0, colonIdx).toUpperCase();
+      const valPart: string = line.substring(colonIdx + 1);
+      const baseKey: string = keyPart.split(';')[0];
+
+      if (baseKey === 'SUMMARY') {
+        cur.summary = GradTimeUtils.unescapeIcs(valPart);
+      } else if (baseKey === 'LOCATION') {
+        cur.location = GradTimeUtils.unescapeIcs(valPart);
+      } else if (baseKey === 'DESCRIPTION') {
+        cur.description = GradTimeUtils.unescapeIcs(valPart);
+      } else if (baseKey === 'DTSTART') {
+        cur.startMs = GradTimeUtils.parseIcsDateTime(valPart);
+      } else if (baseKey === 'DTEND') {
+        cur.endMs = GradTimeUtils.parseIcsDateTime(valPart);
+      }
+    }
+
+    if (rawEvents.length === 0) {
+      tt.startTimeMs = GradTimeUtils.mondayMsOf(Date.now());
+      return tt;
+    }
+
+    let minStartMs: number = rawEvents[0].startMs;
+    for (let i: number = 1; i < rawEvents.length; i++) {
+      if (rawEvents[i].startMs < minStartMs) {
+        minStartMs = rawEvents[i].startMs;
+      }
+    }
+    const baseMondayMs: number = GradTimeUtils.mondayMsOf(minStartMs);
+    tt.startTimeMs = baseMondayMs;
+
+    const grouped: Map<string, GradCourse> = new Map<string, GradCourse>();
+    let maxWeek: number = 16;
+
+    for (let i: number = 0; i < rawEvents.length; i++) {
+      const ev: IcsParsedEvent = rawEvents[i];
+      const sDate: Date = new Date(ev.startMs);
+      const eDate: Date = new Date(ev.endMs > ev.startMs ? ev.endMs : ev.startMs + 100 * 60 * 1000);
+      const evMonday: number = GradTimeUtils.mondayMsOf(ev.startMs);
+      const week: number = Math.max(1, Math.round((evMonday - baseMondayMs) / (7 * DAY_MS)) + 1);
+      if (week > 30) continue;
+      if (week > maxWeek) maxWeek = week;
+
+      const dow: number = GradTimeUtils.dayOfWeek(ev.startMs);
+      const startMins: number = sDate.getHours() * 60 + sDate.getMinutes();
+      const endMins: number = eDate.getHours() * 60 + eDate.getMinutes();
+
+      // 优先从 DESCRIPTION 中提取精确节次（兼容自身导出的 ICS）
+      let beginSec: number = GradTimeUtils.nearestSection(periods, startMins, true);
+      let endSec: number = GradTimeUtils.nearestSection(periods, endMins, false);
+      const secHint: RegExpExecArray | null = /第(\d{1,2})-(\d{1,2})节/.exec(ev.description);
+      if (secHint !== null) {
+        beginSec = Math.max(1, Math.min(12, Number(secHint[1])));
+        endSec = Math.max(beginSec, Math.min(12, Number(secHint[2])));
+      }
+      if (endSec < beginSec) endSec = Math.min(12, beginSec + 1);
+
+      let teacher: string = '';
+      const tMatch: RegExpExecArray | null = /教师[:：]\s*([^|\n,，]+)/.exec(ev.description);
+      if (tMatch !== null) {
+        teacher = tMatch[1].trim();
+      }
+
+      const key: string = ev.summary + '|' + dow.toString() + '|' + beginSec.toString() + '|' + endSec.toString() + '|' + ev.location;
+      const existing: GradCourse | undefined = grouped.get(key);
+      if (existing !== undefined) {
+        if (existing.weeks.indexOf(week) < 0) {
+          existing.weeks.push(week);
+        }
+      } else {
+        const c: GradCourse = new GradCourse();
+        c.id = generateId('ics');
+        c.name = ev.summary;
+        c.classroom = ev.location;
+        c.teacher = teacher;
+        c.dayOfWeek = dow;
+        c.beginSection = beginSec;
+        c.sectionCount = Math.max(1, endSec - beginSec + 1);
+        c.weeks = [week];
+        c.manual = true;
+        grouped.set(key, c);
+      }
+    }
+
+    const courses: GradCourse[] = [];
+    let colorIdx: number = 0;
+    grouped.forEach((c: GradCourse) => {
+      c.weeks.sort((a: number, b: number): number => a - b);
+      c.colorIndex = colorIdx % 10;
+      colorIdx++;
+      courses.push(c);
+    });
+    tt.totalWeeks = Math.max(16, Math.min(26, maxWeek));
+    tt.courses = courses;
+    return tt;
+  }
+
+  private static parseIcsDateTime(raw: string): number {
+    const clean: string = raw.trim();
+    const m: RegExpExecArray | null = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/.exec(clean);
+    if (m === null) {
+      return 0;
+    }
+    const y: number = Number(m[1]);
+    const mo: number = Number(m[2]) - 1;
+    const d: number = Number(m[3]);
+    const h: number = m[4] !== undefined ? Number(m[4]) : 8;
+    const mi: number = m[5] !== undefined ? Number(m[5]) : 0;
+    const s: number = m[6] !== undefined ? Number(m[6]) : 0;
+    if (m[7] === 'Z') {
+      return Date.UTC(y, mo, d, h, mi, s);
+    }
+    return new Date(y, mo, d, h, mi, s, 0).getTime();
+  }
+
+  private static nearestSection(periods: BellPeriod[], mins: number, isStart: boolean): number {
+    let bestIdx: number = 1;
+    let bestDiff: number = 99999;
+    for (let i: number = 0; i < periods.length; i++) {
+      const ref: number = isStart ? periods[i].startMinutes() : periods[i].endMinutes();
+      const diff: number = Math.abs(mins - ref);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = periods[i].index;
+      }
+    }
+    return bestIdx;
+  }
+}
+
+class IcsParsedEvent {
+  summary: string = '';
+  location: string = '';
+  description: string = '';
+  startMs: number = 0;
+  endMs: number = 0;
 }

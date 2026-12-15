@@ -1,12 +1,35 @@
 /**
- * ExamTaskPage.ets — 研究生科研/课程待办与考试安排管理页面。
+ * ExamTaskPage.ets — 研究生科研/课程待办与考试安排管理页面（v1.3.0 新增「✨ 一句话 / 粘贴通知智能录入」）。
+ *
+ * 特点：
+ *  - 空白态与顶栏均提供「✨ 智能录入」入口（对标 HITA Aura Agent 动作化录入体验）；
+ *  - 粘贴导师/学院/课程群通知后，已配 BYOK API Key 时走大模型精准提炼，未配 Key 时零延迟走本地规则引擎；
+ *  - 考试地点自动识别哈工大本部教学楼，支持一键唤起地图定位导航。
  */
 import { common } from '@kit.AbilityKit';
-import { generateId, GradExamItem, GradTaskItem } from '../common/model/GradModels';
+import { pasteboard } from '@kit.BasicServicesKit';
+import {
+  generateId,
+  GradAppearanceConfig,
+  GradExamItem,
+  GradTaskItem
+} from '../common/model/GradModels';
+import { MarketAiConfig } from '../common/model/MarketModels';
 import { GradStorage } from '../common/store/GradStorage';
-import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradTheme';
+import {
+  GradTheme,
+  NAV_BAR_KEY,
+  STATUS_BAR_KEY,
+  WallpaperPreset
+} from '../common/theme/GradTheme';
+import { HitBuildingInfo, HitCampusMap } from '../feature/campus/HitCampusMap';
+import { SmartScheduleDraft, SmartScheduleParser } from '../feature/campus/SmartScheduleParser';
 
 const TASK_CATEGORIES: string[] = ['科研', '组会', '论文', '作业', '考试'];
+const SMART_EXAMPLES: string[] = [
+  '下周三晚 18:30-20:30 诚意208 非线性振动闭卷考，座位18号，可带计算器',
+  '本周五 14:00 格物504 课题组组会汇报仿真结果，准备PPT'
+];
 
 @Entry
 @Component
@@ -17,6 +40,15 @@ struct ExamTaskPage {
   @State activeSegment: number = 0; // 0=科研待办, 1=考试安排
   @State tasks: GradTaskItem[] = [];
   @State exams: GradExamItem[] = [];
+  @State appearance: GradAppearanceConfig = new GradAppearanceConfig();
+  @State aiConfig: MarketAiConfig = new MarketAiConfig();
+
+  // 一句话 / 粘贴通知智能录入
+  @State showSmartPanel: boolean = false;
+  @State smartInputText: string = '';
+  @State smartParsing: boolean = false;
+  @State smartStatusTip: string = '';
+  @State smartUsedAi: boolean = false;
 
   // 新增待办表单
   @State showAddTask: boolean = false;
@@ -32,6 +64,7 @@ struct ExamTaskPage {
   @State newExamTime: string = '';
   @State newExamLocation: string = '';
   @State newExamSeat: string = '';
+  @State newExamNote: string = '';
 
   async aboutToAppear(): Promise<void> {
     const params: Object | undefined = this.getUIContext().getRouter().getParams();
@@ -40,15 +73,102 @@ struct ExamTaskPage {
       if (rec['tab'] === 'exam') {
         this.activeSegment = 1;
       }
+      if (rec['smart'] === '1') {
+        this.showSmartPanel = true;
+      }
     }
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     await this.reload();
   }
 
+  private currentWallpaper(): WallpaperPreset {
+    return GradTheme.wallpaperById(this.appearance.wallpaperId);
+  }
+
   private async reload(): Promise<void> {
-    this.tasks = await GradStorage.getInstance().loadTasks();
-    this.exams = await GradStorage.getInstance().loadExams();
+    const store: GradStorage = GradStorage.getInstance();
+    this.tasks = await store.loadTasks();
+    this.exams = await store.loadExams();
+    this.appearance = await store.loadAppearance();
+    this.aiConfig = await store.loadMarketConfig();
+  }
+
+  private pasteSmartText(): void {
+    try {
+      const data: pasteboard.PasteData = pasteboard.getSystemPasteboard().getDataSync();
+      const txt: string = data.getPrimaryText() ?? '';
+      if (txt.trim().length > 0) {
+        this.smartInputText = txt.trim();
+        this.getUIContext().getPromptAction().showToast({ message: '已粘贴剪贴板文本' });
+      } else {
+        this.getUIContext().getPromptAction().showToast({ message: '剪贴板为空' });
+      }
+    } catch (_) {
+      this.getUIContext().getPromptAction().showToast({ message: '请手动粘贴文本到输入框' });
+    }
+  }
+
+  private async runSmartParse(): Promise<void> {
+    const raw: string = this.smartInputText.trim();
+    if (raw.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先输入或粘贴一段通知文字' });
+      return;
+    }
+    if (this.smartParsing) return;
+    this.smartParsing = true;
+    this.smartStatusTip = this.aiConfig.hasAiReady() ? '正在调用 BYOK AI 解析…' : '正在本地智能解析…';
+    try {
+      const draft: SmartScheduleDraft = await SmartScheduleParser.parseWithAiOrLocal(
+        raw, this.aiConfig, Date.now(), ''
+      );
+      this.smartUsedAi = draft.usedAi;
+      this.smartStatusTip = draft.summaryTip;
+
+      if (draft.kind === 'exam') {
+        this.activeSegment = 1;
+        this.newExamName = draft.title;
+        this.newExamDate = draft.dateText;
+        this.newExamTime = draft.timeText;
+        this.newExamLocation = draft.location;
+        this.newExamSeat = draft.seat;
+        this.newExamNote = draft.note;
+        this.showAddExam = true;
+        this.showAddTask = false;
+      } else {
+        this.activeSegment = 0;
+        this.newTaskTitle = draft.title;
+        this.newTaskCategory = draft.category;
+        this.newTaskDue = [draft.dateText, draft.timeText].filter((s: string): boolean => s.length > 0).join(' ');
+        this.newTaskNote = [draft.location, draft.note].filter((s: string): boolean => s.length > 0).join(' · ');
+        this.showAddTask = true;
+        this.showAddExam = false;
+      }
+      this.getUIContext().getPromptAction().showToast({
+        message: (draft.usedAi ? 'AI 已解析' : '本地已解析') + '并自动填入下方表单'
+      });
+    } finally {
+      this.smartParsing = false;
+    }
+  }
+
+  private async navigateExamLocation(location: string): Promise<void> {
+    const building: HitBuildingInfo | undefined = HitCampusMap.matchBuilding(location);
+    if (building === undefined) {
+      this.getUIContext().getPromptAction().showToast({ message: '未匹配到对应的哈工大教学楼坐标' });
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const opened: boolean = await HitCampusMap.openNativeNavigation(ctx, building, location);
+    if (!opened) {
+      this.getUIContext().getRouter().pushUrl({
+        url: 'pages/WebBrowserPage',
+        params: {
+          'title': building.name + ' · 考场定位',
+          'url': HitCampusMap.buildAmapWebUrl(building, location)
+        }
+      });
+    }
   }
 
   private async addTask(): Promise<void> {
@@ -72,6 +192,9 @@ struct ExamTaskPage {
     this.newTaskDue = '';
     this.newTaskNote = '';
     this.showAddTask = false;
+    this.showSmartPanel = false;
+    this.smartInputText = '';
+    this.smartStatusTip = '';
   }
 
   private async toggleTask(id: string): Promise<void> {
@@ -103,6 +226,7 @@ struct ExamTaskPage {
     item.timeText = this.newExamTime.trim();
     item.location = this.newExamLocation.trim();
     item.seat = this.newExamSeat.trim();
+    item.note = this.newExamNote.trim();
     const parsedTs: number = Date.parse(item.dateText);
     item.timestampMs = Number.isFinite(parsedTs) ? parsedTs : Date.now();
     const next: GradExamItem[] = [item, ...this.exams];
@@ -113,7 +237,11 @@ struct ExamTaskPage {
     this.newExamTime = '';
     this.newExamLocation = '';
     this.newExamSeat = '';
+    this.newExamNote = '';
     this.showAddExam = false;
+    this.showSmartPanel = false;
+    this.smartInputText = '';
+    this.smartStatusTip = '';
   }
 
   private async deleteExam(id: string): Promise<void> {
@@ -122,191 +250,376 @@ struct ExamTaskPage {
   }
 
   build() {
-    Column() {
-      // 顶栏
-      Row({ space: 10 }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(20)
-            .fontColor([GradTheme.TEXT]);
-        }
-        .width(38)
-        .height(38)
-        .backgroundColor(GradTheme.SURFACE_ALT)
-        .onClick(() => {
-          this.getUIContext().getRouter().back();
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 145,
+          colors: [
+            [this.currentWallpaper().startColor, 0.0],
+            [this.currentWallpaper().midColor, 0.48],
+            [this.currentWallpaper().endColor, 1.0]
+          ]
         });
 
-        Text('科研待办与考试')
-          .fontSize(18)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(GradTheme.TEXT)
-          .layoutWeight(1);
-
-        Button(this.activeSegment === 0 ? '+ 新建待办' : '+ 添加考试')
-          .fontSize(13)
-          .height(32)
-          .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
-          .onClick(() => {
-            if (this.activeSegment === 0) {
-              this.showAddTask = !this.showAddTask;
-            } else {
-              this.showAddExam = !this.showAddExam;
-            }
-          });
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 12 })
-      .backgroundColor(GradTheme.SURFACE);
-
-      // 分段切换
-      Row({ space: 8 }) {
-        this.segmentBtn(0, '科研与学习待办 (' + this.tasks.filter((t: GradTaskItem): boolean => !t.completed).length.toString() + ')');
-        this.segmentBtn(1, '考试安排 (' + this.exams.length.toString() + ')');
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, bottom: 12 })
-      .backgroundColor(GradTheme.SURFACE)
-      .border({ width: { bottom: 1 }, color: GradTheme.DIVIDER });
-
-      Scroll() {
-        Column({ space: 12 }) {
-          if (this.activeSegment === 0) {
-            if (this.showAddTask) {
-              this.addTaskForm();
-            }
-            if (this.tasks.length === 0) {
-              this.emptyTip('暂无待办事项', '可记录论文截稿、组会汇报、仿真实验与课程作业');
-            } else {
-              ForEach(this.tasks, (task: GradTaskItem) => {
-                Row({ space: 12 }) {
-                  Checkbox({ name: task.id })
-                    .select(task.completed)
-                    .selectedColor(GradTheme.PRIMARY)
-                    .onChange(() => {
-                      void this.toggleTask(task.id);
-                    });
-
-                  Column({ space: 4 }) {
-                    Row({ space: 6 }) {
-                      Text(task.category)
-                        .fontSize(10)
-                        .fontColor(GradTheme.PRIMARY)
-                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                        .borderRadius(6)
-                        .backgroundColor(GradTheme.PRIMARY_SOFT);
-                      Text(task.title)
-                        .fontSize(15)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(task.completed ? GradTheme.TEXT_MUTED : GradTheme.TEXT)
-                        .decoration({ type: task.completed ? TextDecorationType.LineThrough : TextDecorationType.None })
-                        .layoutWeight(1);
-                    }
-                    .width('100%');
-
-                    if (task.dueText.length > 0 || task.note.length > 0) {
-                      Text([task.dueText ? '截止：' + task.dueText : '', task.note]
-                        .filter((s: string): boolean => s.length > 0).join(' · '))
-                        .fontSize(12)
-                        .fontColor(GradTheme.TEXT_SECONDARY);
-                    }
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start);
-
-                  Button('删除')
-                    .fontSize(12)
-                    .height(28)
-                    .fontColor(GradTheme.DANGER)
-                    .backgroundColor(Color.Transparent)
-                    .onClick(() => {
-                      void this.deleteTask(task.id);
-                    });
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor(GradTheme.SURFACE)
-                .borderRadius(12);
-              }, (task: GradTaskItem) => task.id + '_' + String(task.completed));
-            }
-          } else {
-            Text('提示：本部研究生个人考试由研究生院或所在学院另行通知，可在此手动登记并倒计时提醒。')
-              .fontSize(12)
-              .fontColor(GradTheme.TEXT_SECONDARY)
-              .width('100%')
-              .padding(12)
-              .backgroundColor(GradTheme.SURFACE_ALT)
-              .borderRadius(10);
-
-            if (this.showAddExam) {
-              this.addExamForm();
-            }
-
-            if (this.exams.length === 0) {
-              this.emptyTip('暂无登记考试', '点击右上角“+ 添加考试”记录课程期末考或资格考试');
-            } else {
-              ForEach(this.exams, (exam: GradExamItem) => {
-                Row({ space: 12 }) {
-                  Column({ space: 4 }) {
-                    Text(exam.courseName)
-                      .fontSize(16)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(GradTheme.TEXT);
-                    Text([exam.dateText, exam.timeText].filter((s: string): boolean => s.length > 0).join(' '))
-                      .fontSize(13)
-                      .fontColor(GradTheme.PRIMARY);
-                    if (exam.location.length > 0 || exam.seat.length > 0) {
-                      Text([exam.location, exam.seat ? '座位：' + exam.seat : '']
-                        .filter((s: string): boolean => s.length > 0).join(' · '))
-                        .fontSize(12)
-                        .fontColor(GradTheme.TEXT_SECONDARY);
-                    }
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start);
-
-                  Button('删除')
-                    .fontSize(12)
-                    .height(28)
-                    .fontColor(GradTheme.DANGER)
-                    .backgroundColor(Color.Transparent)
-                    .onClick(() => {
-                      void this.deleteExam(exam.id);
-                    });
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor(GradTheme.SURFACE)
-                .borderRadius(12);
-              }, (exam: GradExamItem) => exam.id);
-            }
+      Column() {
+        // 顶栏
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(20)
+              .fontColor([GradTheme.TEXT]);
           }
+          .width(36)
+          .height(36)
+          .backgroundColor(this.currentWallpaper().glassCardBg)
+          .onClick(() => {
+            this.getUIContext().getRouter().back();
+          });
 
-          Blank().height(this.navBarInset + 20);
+          Text('科研待办与考试')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT)
+            .layoutWeight(1);
+
+          Button('✨ 智能录入')
+            .fontSize(12)
+            .height(32)
+            .padding({ left: 10, right: 10 })
+            .fontColor('#4F46E5')
+            .backgroundColor('#EBF0FF')
+            .borderRadius(16)
+            .onClick(() => {
+              this.showSmartPanel = !this.showSmartPanel;
+            });
+
+          Button(this.activeSegment === 0 ? '+ 待办' : '+ 考试')
+            .fontSize(12)
+            .height(32)
+            .padding({ left: 10, right: 10 })
+            .fontColor(Color.White)
+            .backgroundColor(GradTheme.PRIMARY)
+            .borderRadius(16)
+            .onClick(() => {
+              if (this.activeSegment === 0) {
+                this.showAddTask = !this.showAddTask;
+              } else {
+                this.showAddExam = !this.showAddExam;
+              }
+            });
         }
-        .padding(16);
+        .width('100%')
+        .padding({ left: 14, right: 14, top: this.statusBarInset + 8, bottom: 10 });
+
+        // 分段切换胶囊条
+        Row({ space: 8 }) {
+          this.segmentBtn(0, '科研与学习待办 (' + this.tasks.filter((t: GradTaskItem): boolean => !t.completed).length.toString() + ')');
+          this.segmentBtn(1, '考试安排 (' + this.exams.length.toString() + ')');
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 10 });
+
+        Scroll() {
+          Column({ space: 12 }) {
+            if (this.showSmartPanel) {
+              this.smartInputCard();
+            }
+
+            if (this.activeSegment === 0) {
+              if (this.showAddTask) {
+                this.addTaskForm();
+              }
+              if (this.tasks.length === 0) {
+                this.emptyActionCard('还没有待办事项', '支持直接粘贴导师/课程群消息，自动提取截止时间与地点');
+              } else {
+                ForEach(this.tasks, (task: GradTaskItem) => {
+                  Row({ space: 12 }) {
+                    Checkbox({ name: task.id })
+                      .select(task.completed)
+                      .selectedColor(GradTheme.PRIMARY)
+                      .onChange(() => {
+                        void this.toggleTask(task.id);
+                      });
+
+                    Column({ space: 4 }) {
+                      Row({ space: 6 }) {
+                        Text(task.category)
+                          .fontSize(10)
+                          .fontColor(GradTheme.PRIMARY)
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(6)
+                          .backgroundColor(GradTheme.PRIMARY_SOFT);
+                        Text(task.title)
+                          .fontSize(15)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(task.completed ? GradTheme.TEXT_MUTED : GradTheme.TEXT)
+                          .decoration({ type: task.completed ? TextDecorationType.LineThrough : TextDecorationType.None })
+                          .layoutWeight(1);
+                      }
+                      .width('100%');
+
+                      if (task.dueText.length > 0 || task.note.length > 0) {
+                        Text([task.dueText ? '截止：' + task.dueText : '', task.note]
+                          .filter((s: string): boolean => s.length > 0).join(' · '))
+                          .fontSize(12)
+                          .fontColor(GradTheme.TEXT_SECONDARY);
+                      }
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start);
+
+                    Button('删除')
+                      .fontSize(12)
+                      .height(28)
+                      .fontColor(GradTheme.DANGER)
+                      .backgroundColor(Color.Transparent)
+                      .onClick(() => {
+                        void this.deleteTask(task.id);
+                      });
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .backgroundColor(this.currentWallpaper().glassCardBg)
+                  .border({ width: 1, color: '#AAFFFFFF' })
+                  .borderRadius(16);
+                }, (task: GradTaskItem) => task.id + '_' + String(task.completed));
+              }
+            } else {
+              if (this.showAddExam) {
+                this.addExamForm();
+              }
+
+              if (this.exams.length === 0) {
+                this.emptyActionCard('暂无登记考试', '可一键粘贴学院或课程群的考试通知，自动填入科目、考场与座位号');
+              } else {
+                ForEach(this.exams, (exam: GradExamItem) => {
+                  Row({ space: 12 }) {
+                    Column({ space: 4 }) {
+                      Text(exam.courseName)
+                        .fontSize(16)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(GradTheme.TEXT);
+                      Text([exam.dateText, exam.timeText].filter((s: string): boolean => s.length > 0).join(' '))
+                        .fontSize(13)
+                        .fontColor(GradTheme.PRIMARY);
+                      if (exam.location.length > 0 || exam.seat.length > 0 || exam.note.length > 0) {
+                        Text([
+                          exam.location,
+                          exam.seat ? '座位：' + exam.seat : '',
+                          exam.note
+                        ].filter((s: string): boolean => s.length > 0).join(' · '))
+                          .fontSize(12)
+                          .fontColor(GradTheme.TEXT_SECONDARY);
+                      }
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start);
+
+                    Column({ space: 4 }) {
+                      if (exam.location.length > 0 && HitCampusMap.matchBuilding(exam.location) !== undefined) {
+                        Text('📍 导航')
+                          .fontSize(11)
+                          .fontColor(GradTheme.PRIMARY)
+                          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                          .borderRadius(10)
+                          .backgroundColor(GradTheme.PRIMARY_SOFT)
+                          .onClick(() => {
+                            void this.navigateExamLocation(exam.location);
+                          });
+                      }
+                      Button('删除')
+                        .fontSize(12)
+                        .height(26)
+                        .fontColor(GradTheme.DANGER)
+                        .backgroundColor(Color.Transparent)
+                        .onClick(() => {
+                          void this.deleteExam(exam.id);
+                        });
+                    }
+                    .alignItems(HorizontalAlign.End);
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .backgroundColor(this.currentWallpaper().glassCardBg)
+                  .border({ width: 1, color: '#AAFFFFFF' })
+                  .borderRadius(16);
+                }, (exam: GradExamItem) => exam.id);
+              }
+            }
+
+            Blank().height(this.navBarInset + 20);
+          }
+          .padding({ left: 16, right: 16, top: 4 });
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off);
       }
       .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off);
+      .height('100%');
     }
     .width('100%')
-    .height('100%')
-    .backgroundColor(GradTheme.BG);
+    .height('100%');
+  }
+
+  @Builder
+  private smartInputCard() {
+    Column({ space: 10 }) {
+      Row() {
+        Text('✨ 一句话智能录入')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#3730A3')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1);
+        Text(this.aiConfig.hasAiReady() ? 'BYOK AI + 本地双引擎' : '零 Key 本地规则引擎')
+          .fontSize(10.5)
+          .fontColor('#4F46E5')
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+          .borderRadius(10)
+          .backgroundColor('#E0E7FF');
+      }
+      .width('100%');
+
+      TextArea({
+        placeholder: '粘贴导师/课程群考试或组会通知（例如：下周三晚 18:30 诚意208 非线性振动闭卷考，座位18号）',
+        text: this.smartInputText
+      })
+        .height(84)
+        .fontSize(13)
+        .backgroundColor('#EEFFFFFF')
+        .borderRadius(12)
+        .onChange((v: string) => {
+          this.smartInputText = v;
+        });
+
+      // 示例快捷填充
+      Column({ space: 6 }) {
+        ForEach(SMART_EXAMPLES, (ex: string) => {
+          Text('试一试：' + ex)
+            .fontSize(11)
+            .fontColor(GradTheme.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(10)
+            .backgroundColor('#B8FFFFFF')
+            .onClick(() => {
+              this.smartInputText = ex;
+            });
+        }, (ex: string) => ex);
+      }
+      .width('100%');
+
+      if (this.smartStatusTip.length > 0) {
+        Text((this.smartUsedAi ? '🤖 ' : '⚡ ') + this.smartStatusTip)
+          .fontSize(11.5)
+          .fontColor('#4338CA');
+      }
+
+      Row({ space: 8 }) {
+        PasteButton({ text: PasteDescription.PASTE })
+          .height(38)
+          .fontSize(12.5)
+          .fontColor(GradTheme.PRIMARY)
+          .backgroundColor('#E6F0FC')
+          .borderRadius(12)
+          .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
+            if (result === PasteButtonOnClickResult.SUCCESS) {
+              this.pasteSmartText();
+            } else {
+              this.getUIContext().getPromptAction().showToast({ message: '请长按输入框手动粘贴' });
+            }
+          });
+
+        Button(this.smartParsing ? '解析中…' : '✨ 智能解析并填充')
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor('#4F46E5')
+          .borderRadius(12)
+          .enabled(!this.smartParsing)
+          .onClick(() => {
+            void this.runSmartParse();
+          });
+      }
+      .width('100%');
+    }
+    .width('100%')
+    .padding(14)
+    .borderRadius(18)
+    .linearGradient({
+      angle: 135,
+      colors: [['#EEF2FF', 0.0], ['#F5F3FF', 1.0]]
+    })
+    .border({ width: 1, color: '#C7D2FE' });
+  }
+
+  @Builder
+  private emptyActionCard(title: string, subtitle: string) {
+    Column({ space: 12 }) {
+      Text(title)
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(GradTheme.TEXT);
+      Text(subtitle)
+        .fontSize(12.5)
+        .fontColor(GradTheme.TEXT_SECONDARY)
+        .textAlign(TextAlign.Center);
+
+      Button('✨ 使用智能识别粘贴添加')
+        .width('100%')
+        .height(42)
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Color.White)
+        .backgroundColor('#2563EB')
+        .borderRadius(21)
+        .onClick(() => {
+          this.showSmartPanel = true;
+        });
+
+      Button('直接手动填写')
+        .width('100%')
+        .height(40)
+        .fontSize(13.5)
+        .fontColor(GradTheme.TEXT)
+        .backgroundColor('#CCFFFFFF')
+        .borderRadius(20)
+        .onClick(() => {
+          if (this.activeSegment === 0) {
+            this.showAddTask = true;
+          } else {
+            this.showAddExam = true;
+          }
+        });
+    }
+    .width('100%')
+    .padding(22)
+    .margin({ top: 12 })
+    .borderRadius(20)
+    .backgroundColor(this.currentWallpaper().glassCardBg)
+    .border({ width: 1, color: '#AAFFFFFF' })
+    .alignItems(HorizontalAlign.Center);
   }
 
   @Builder
   private segmentBtn(idx: number, label: string) {
     Text(label)
       .fontSize(13)
-      .fontWeight(this.activeSegment === idx ? FontWeight.Medium : FontWeight.Regular)
+      .fontWeight(this.activeSegment === idx ? FontWeight.Bold : FontWeight.Regular)
       .fontColor(this.activeSegment === idx ? Color.White : GradTheme.TEXT_SECONDARY)
       .textAlign(TextAlign.Center)
       .height(36)
       .layoutWeight(1)
-      .borderRadius(10)
-      .backgroundColor(this.activeSegment === idx ? GradTheme.PRIMARY : GradTheme.SURFACE_ALT)
+      .borderRadius(18)
+      .backgroundColor(this.activeSegment === idx ? GradTheme.PRIMARY : this.currentWallpaper().glassCardBg)
       .onClick(() => {
         this.activeSegment = idx;
       });
@@ -317,7 +630,7 @@ struct ExamTaskPage {
     Column({ space: 10 }) {
       Text('新增科研 / 学习待办')
         .fontSize(14)
-        .fontWeight(FontWeight.Medium)
+        .fontWeight(FontWeight.Bold)
         .fontColor(GradTheme.TEXT);
       Row({ space: 6 }) {
         ForEach(TASK_CATEGORIES, (cat: string) => {
@@ -340,13 +653,13 @@ struct ExamTaskPage {
         .backgroundColor(GradTheme.SURFACE_ALT)
         .borderRadius(10);
 
-      TextInput({ placeholder: '截止日期（选填，例如：12-20 18:00）', text: this.newTaskDue })
+      TextInput({ placeholder: '截止日期（选填，例如：2026-12-20 18:00）', text: this.newTaskDue })
         .onChange((v: string) => { this.newTaskDue = v; })
         .height(42)
         .backgroundColor(GradTheme.SURFACE_ALT)
         .borderRadius(10);
 
-      TextInput({ placeholder: '备注（选填）', text: this.newTaskNote })
+      TextInput({ placeholder: '备注 / 地点（选填）', text: this.newTaskNote })
         .onChange((v: string) => { this.newTaskNote = v; })
         .height(42)
         .backgroundColor(GradTheme.SURFACE_ALT)
@@ -370,8 +683,9 @@ struct ExamTaskPage {
     }
     .width('100%')
     .padding(14)
-    .backgroundColor(GradTheme.SURFACE)
-    .borderRadius(14);
+    .backgroundColor(this.currentWallpaper().glassCardBg)
+    .border({ width: 1, color: '#AAFFFFFF' })
+    .borderRadius(18);
   }
 
   @Builder
@@ -379,7 +693,7 @@ struct ExamTaskPage {
     Column({ space: 10 }) {
       Text('登记研究生考试')
         .fontSize(14)
-        .fontWeight(FontWeight.Medium)
+        .fontWeight(FontWeight.Bold)
         .fontColor(GradTheme.TEXT);
       TextInput({ placeholder: '科目名称（例如：高等结构动力学）', text: this.newExamName })
         .onChange((v: string) => { this.newExamName = v; })
@@ -411,11 +725,16 @@ struct ExamTaskPage {
         TextInput({ placeholder: '座位号（选填）', text: this.newExamSeat })
           .onChange((v: string) => { this.newExamSeat = v; })
           .height(42)
-          .width(120)
+          .width(116)
           .backgroundColor(GradTheme.SURFACE_ALT)
           .borderRadius(10);
       }
       .width('100%');
+      TextInput({ placeholder: '备注（如：闭卷，可带计算器）', text: this.newExamNote })
+        .onChange((v: string) => { this.newExamNote = v; })
+        .height(40)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .borderRadius(10);
       Row({ space: 10 }) {
         Button('取消')
           .layoutWeight(1)
@@ -434,18 +753,8 @@ struct ExamTaskPage {
     }
     .width('100%')
     .padding(14)
-    .backgroundColor(GradTheme.SURFACE)
-    .borderRadius(14);
-  }
-
-  @Builder
-  private emptyTip(title: string, subtitle: string) {
-    Column({ space: 6 }) {
-      Text(title).fontSize(15).fontColor(GradTheme.TEXT_SECONDARY);
-      Text(subtitle).fontSize(12).fontColor(GradTheme.TEXT_MUTED);
-    }
-    .width('100%')
-    .padding({ top: 48, bottom: 48 })
-    .alignItems(HorizontalAlign.Center);
+    .backgroundColor(this.currentWallpaper().glassCardBg)
+    .border({ width: 1, color: '#AAFFFFFF' })
+    .borderRadius(18);
   }
 }

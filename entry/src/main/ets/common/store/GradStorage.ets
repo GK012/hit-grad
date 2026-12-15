@@ -4,6 +4,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import {
+  GradAppearanceConfig,
   GradCourse,
   GradExamItem,
   GradGradeItem,
@@ -34,6 +35,7 @@ const KEY_MARKET_ITEMS: string = 'grad_campus_notices_v2';
 const KEY_MARKET_META: string = 'grad_campus_meta_v2';
 const KEY_JOB_ITEMS: string = 'grad_job_items_v1';
 const KEY_JOB_META: string = 'grad_job_meta_v1';
+const KEY_APPEARANCE: string = 'grad_appearance_v1';
 
 interface KvPair {
   k: string;
@@ -608,6 +610,94 @@ export class GradStorage {
     } catch (_) {
       return meta;
     }
+  }
+
+  // ==================== Appearance & Backup ====================
+
+  async loadAppearance(): Promise<GradAppearanceConfig> {
+    const cfg: GradAppearanceConfig = new GradAppearanceConfig();
+    const raw: string = await this.readString(KEY_APPEARANCE);
+    if (raw.length === 0) {
+      return cfg;
+    }
+    try {
+      const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const wp: string = String(rec['wallpaperId'] ?? '').trim();
+      if (wp.length > 0) cfg.wallpaperId = wp;
+      const st: string = String(rec['timetableStyle'] ?? '').trim();
+      if (st === 'capsule' || st === 'classic') cfg.timetableStyle = st;
+      const pal: string = String(rec['paletteStyle'] ?? '').trim();
+      if (pal === 'pastel' || pal === 'vivid') cfg.paletteStyle = pal;
+      if (typeof rec['showRoom'] === 'boolean') cfg.showRoom = rec['showRoom'] === true;
+      if (typeof rec['showTeacher'] === 'boolean') cfg.showTeacher = rec['showTeacher'] === true;
+      if (typeof rec['fadePastCourses'] === 'boolean') cfg.fadePastCourses = rec['fadePastCourses'] === true;
+      cfg.colorSeed = Number(rec['colorSeed'] ?? 0);
+      return cfg;
+    } catch (_) {
+      return cfg;
+    }
+  }
+
+  async saveAppearance(cfg: GradAppearanceConfig): Promise<void> {
+    await this.writeString(KEY_APPEARANCE, JSON.stringify(cfg));
+  }
+
+  /**
+   * 导出本地课表、待办、考试与外观偏好为 JSON 备份文本。
+   * 严格不包含任何教务 Cookie、学号或 BYOK API Key，避免隐私与凭据泄露。
+   */
+  async exportSafeBackupJson(): Promise<string> {
+    const timetables: GradTimetable[] = await this.loadTimetables();
+    const activeId: string = await this.loadActiveTimetableId();
+    const tasks: GradTaskItem[] = await this.loadTasks();
+    const exams: GradExamItem[] = await this.loadExams();
+    const appearance: GradAppearanceConfig = await this.loadAppearance();
+    const payload: Record<string, Object> = {
+      'schema': 'hit-grad-backup-v1',
+      'exportedAt': Date.now(),
+      'activeTimetableId': activeId,
+      'timetables': timetables,
+      'tasks': tasks,
+      'exams': exams,
+      'appearance': appearance
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  /** 从安全 JSON 备份文本恢复课表、待办、考试与外观设置，返回恢复摘要。 */
+  async importSafeBackupJson(rawJson: string): Promise<string> {
+    const trimmed: string = rawJson.trim();
+    if (trimmed.length === 0) {
+      throw new Error('备份文本为空');
+    }
+    const obj: Record<string, Object> = JSON.parse(trimmed) as Record<string, Object>;
+    if (obj === null || typeof obj !== 'object') {
+      throw new Error('JSON 格式无效');
+    }
+    let ttCount: number = 0;
+    let taskCount: number = 0;
+    let examCount: number = 0;
+
+    if (Array.isArray(obj['timetables'])) {
+      await this.writeString(KEY_TIMETABLES, JSON.stringify(obj['timetables']));
+      ttCount = (obj['timetables'] as Object[]).length;
+    }
+    const activeId: string = String(obj['activeTimetableId'] ?? '').trim();
+    if (activeId.length > 0) {
+      await this.saveActiveTimetableId(activeId);
+    }
+    if (Array.isArray(obj['tasks'])) {
+      await this.writeString(KEY_TASKS, JSON.stringify(obj['tasks']));
+      taskCount = (obj['tasks'] as Object[]).length;
+    }
+    if (Array.isArray(obj['exams'])) {
+      await this.writeString(KEY_EXAMS, JSON.stringify(obj['exams']));
+      examCount = (obj['exams'] as Object[]).length;
+    }
+    if (obj['appearance'] !== undefined && obj['appearance'] !== null && typeof obj['appearance'] === 'object') {
+      await this.writeString(KEY_APPEARANCE, JSON.stringify(obj['appearance']));
+    }
+    return '已恢复 ' + ttCount.toString() + ' 份课表、' + taskCount.toString() + ' 条待办、' + examCount.toString() + ' 场考试';
   }
 
   private static decodeStringArray(raw: Object | undefined): string[] {

@@ -231,3 +231,17 @@ export class GradPortalItem {
     this.group = group;
   }
 }
+
+/** v1.3.0 外观与课表视图偏好（纯本地存储）。 */
+export class GradAppearanceConfig {
+  /** 'aurora' 极光蓝紫 | 'iceblue' 冰雪哈工 | 'warm' 暖霞流光 | 'minimal' 极简纯白 */
+  wallpaperId: string = 'aurora';
+  /** 'capsule' 胶囊玻璃 | 'classic' 经典网格 */
+  timetableStyle: string = 'capsule';
+  /** 'pastel' 柔和玻璃 | 'vivid' 经典饱和 */
+  paletteStyle: string = 'pastel';
+  showRoom: boolean = true;
+  showTeacher: boolean = false;
+  fadePastCourses: boolean = false;
+  colorSeed: number = 0;
+}

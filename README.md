@@ -24,7 +24,7 @@
 
 **工大研助手（HIT Grad）** 是一款专为 **哈尔滨工业大学（本部）研究生** 打造的纯原生 HarmonyOS NEXT（ArkTS / ArkUI）应用，零第三方商业 SDK、纯本机存储。
 
-应用底部采用 **5 大核心标签页**（`今日` / `课表` / `校内` / `教务` / `我的`），聚焦研究生日常最高频刚需：课表与作息、成绩与绩点、**全校官方网站与全部学院通知聚合检索**、**哈工大就业查询**、科研/组会/考试待办与系统日历同步，同时彻底根治了本部研究生教务「已登录却误报教务登录已过期」的顽疾。
+应用底部采用 **5 大核心标签页**（`今日` / `课表` / `校内` / `工作台` / `我的`），聚焦研究生日常最高频刚需：课表与作息、成绩与绩点、**全校官方网站与全部学院通知聚合检索**、**哈工大就业查询**、科研/组会/考试待办与系统日历同步，同时彻底根治了本部研究生教务「已登录却误报教务登录已过期」的顽疾。
 
 ### 核心功能
 
@@ -37,7 +37,23 @@
 | **成绩与绩点（Grades）** | 查询本部研究生已公布成绩，自动按学期筛选，统计已修学分、加权均分与 4.0 制参考 GPA，并支持离线本地缓存。 |
 | **科研待办与考试（Tasks & Exams）** | 分类管理科研/组会/论文/作业/考试待办；手动登记学院/研究生院通知的考试时间、地点与座位号。 |
 | **通知与常用入口（Notices & Portals）** | 聚合哈工大研究生院官网通知与今日哈工大公告；内置应用内浏览器（共享教务 Cookie），直达本部场地课表（空教室）、图书馆、教师主页、哈工大邮箱、校园 VPN 等研究生高频站点。 |
-| **日历与工具（Tools）** | 一键同步当前课表到鸿蒙手机系统日历（自动设置课前 15 分钟提醒，重复同步自动去重）；支持导出标准 ICS 日历文本、多课表切换与开学日期校准。 |
+| **日历与工具（Tools）** | 一键同步当前课表到鸿蒙手机系统日历（自动设置课前 15 分钟提醒，重复同步自动去重）；支持导出标准 ICS 日历文本、导入 ICS、JSON 安全备份恢复、多课表切换与开学日期校准。 |
+
+---
+
+### ✨ v1.3.0 鸿蒙原生沉浸光感与效率升级
+
+1. **鸿蒙原生「沉浸光感」界面**
+   - 开启 `ohos.arkui.UIMaterial.state`，底栏升级为原生 `Tabs` 悬浮胶囊 + `uiMaterial.ImmersiveMaterial` 系统材质（折射、高光、材质流光与按压光感反馈）；课程详情、课表设置、添加/编辑课程与 ICS/JSON 导入均采用原生 `bindSheet` + 系统材质半模态。
+   - 4 套弥散渐变墙纸（极光蓝紫 / 冰雪哈工 / 暖霞流光 / 极简雾白）+ 超薄透底玻璃卡片，首页主课程卡搭载 HDS 双边流光动效。
+2. **「胶囊玻璃 / 经典网格」双课表视图**
+   - 课表支持胶囊玻璃与经典网格一键切换、柔和玻璃色/饱和玻璃色板、一键换色、显示教室/教师、已结束课程浅色显示，以及当周课表分享图与纯文本复制。
+3. **课程详情 Pro**
+   - 环形课程进度、上下课双时段天气（Open-Meteo 免 Key，含紫外线/降水/穿衣建议）、哈工大本部教学楼静态坐标一键唤起地图步行导航、课程编辑与改色。
+4. **Bento 工作台与数据迁移**
+   - 学分与 GPA 进度环、考试倒计时、待办概览、空教室与本部楼宇快捷定位；补齐标准 `.ics` 导入与安全 JSON 备份/恢复（不含 Cookie、学号与 API Key）。
+5. **AI / 本地双引擎「一句话智能录入」**
+   - 粘贴导师/教务群通知即可自动解析时间、节次、教学楼、座位与备注，一键预填考试或科研待办；有 BYOK Key 时由大模型提取，无 Key 使用本地规则引擎兜底。
 
 ---
 
@@ -77,9 +93,9 @@
 ### 📦 下载与安装
 
 #### 方式一：华为应用市场「邀请测试」一键安装（最推荐，免自签名 · 支持手机/平板/PC）
-`工大研助手 v1.2.0` 已通过华为应用市场实机审核，支持 HarmonyOS NEXT 手机、平板与 PC（2in1），可直接通过官方邀请测试链接在华为应用市场安装并接收后续版本更新：
+`工大研助手` 已通过华为应用市场实机审核，支持 HarmonyOS NEXT 手机、平板与 PC（2in1），可直接通过官方邀请测试链接在华为应用市场安装并接收版本更新：
 
-- **官方邀请测试链接**：[点击加入华为应用市场邀请测试（v1.2.0）](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
+- **官方邀请测试链接**：[点击加入华为应用市场邀请测试](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
   ```text
   https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY
   ```
@@ -90,7 +106,7 @@
 - **说明**：当前邀请码名额 `10,000` 人，有效期至 `2027-01-14`；如到期失效请在 [Issues](https://github.com/GK012/hit-grad/issues) 留言刷新邀请码。
 
 #### 方式二：直接下载预编译 `.hap`（自签名安装）
-- 仓库内直链：[releases/HIT_Grad-1.2.0-unsigned.hap](releases/HIT_Grad-1.2.0-unsigned.hap)（Release 模式构建，未签名）
+- 仓库内直链：[releases/HIT_Grad-1.3.0-unsigned.hap](releases/HIT_Grad-1.3.0-unsigned.hap)（Release 模式构建，未签名）
 - 或前往本仓库右侧 **[Releases](https://github.com/GK012/hit-grad/releases)** 下载对应版本的 `.hap` 安装包。
 - 使用 `hap_installer` 等鸿蒙自签名安装工具，登录自己的华为开发者账号自动签名后即可一键安装到 HarmonyOS NEXT 设备。
 
@@ -100,10 +116,10 @@
   1. 克隆仓库并在 DevEco Studio 中打开根目录。
   2. 打开 `File -> Project Structure -> Signing Configs`，勾选 **Automatically generate signature** 登录华为账号完成本机自动签名。
   3. 连接鸿蒙真机（开启开发者模式与 USB 调试），点击 **Run** 安装，或运行根目录 [install_and_run.bat](install_and_run.bat)。
-- **运行全部纯逻辑单元测试（21/21 通过）**：
+- **运行全部纯逻辑单元测试（26/26 通过）**：
   ```powershell
   $env:NODE_PATH = "<DevEco Studio>\plugins\codelinter\node_modules"
-  node --test scripts/grad-eas.test.cjs scripts/market-intel.test.cjs
+  node --test scripts/grad-eas.test.cjs scripts/market-intel.test.cjs scripts/v130-features.test.cjs
   ```
 
 ---
@@ -127,7 +143,10 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
   - **Clean Job Search (`就业查询`)**: Connects directly to `job.hit.edu.cn` (postings, campus talks, notices) and Today HIT recruitment feeds with optional keyword queries, master's/PhD priority toggle, and defense/SOE badges.
 - **Fixed Dual-System Graduate Auth & Timetable Sync**: Automatic 3-step ArkWeb login pipeline (`i.hit.edu.cn` → `yjsgl` → pre-bridged `gcourse`) with in-page ArkWeb fallback when VPN verification hops occur.
 - **Grades & GPA Calculator**: Term-filtered graduate grades, credit totals, weighted average, and 4.0-scale reference GPA with offline cache.
-- **System Calendar Sync & ICS Export**: Idempotent one-tap HarmonyOS Calendar sync (15-minute reminders) and `.ics` export.
+- **System Calendar Sync & ICS Export**: Idempotent one-tap HarmonyOS Calendar sync (15-minute reminders), `.ics` export/import, JSON backup/restore, and smart schedule entry.
+- **v1.3.0 Native HarmonyOS Immersive Light & Workspace Upgrade**:
+  - Native `Tabs` floating bar + `uiMaterial.ImmersiveMaterial` light-sensing glass, native `bindSheet` system-material modals, 4 gradient wallpapers, and HDS dual-edge flowing light on the hero card.
+  - Capsule-glass / classic-grid timetable switching, course detail progress ring, class start/end weather (Open-Meteo), static HIT Main Campus building map navigation, Bento workbench (GPA ring, exams, tasks, empty classrooms), and BYOK/local smart schedule parsing.
 
 ### Download & Quick Start
 
@@ -135,11 +154,11 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
   Open the official invite link in your HarmonyOS NEXT system browser, accept the invitation, and install directly from Huawei AppGallery:
   [https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY](https://appgallery.huawei.com/link/invite-test-wap?taskId=bab5a145a4814e500ea25b834f26bd00&invitationCode=7l3K6uIk9FY)
   *(Invite code: `7l3K6uIk9FY`, valid until `2027-01-14`, up to 10,000 testers; open an Issue if it needs renewal.)*
-- **Prebuilt Unsigned HAP**: Download [releases/HIT_Grad-1.2.0-unsigned.hap](releases/HIT_Grad-1.2.0-unsigned.hap) (or from [GitHub Releases](https://github.com/GK012/hit-grad/releases)) and sign/install it onto your HarmonyOS NEXT device using `hap_installer` or DevEco Studio.
-- **Run unit tests (`21/21 passing`)**:
+- **Prebuilt Unsigned HAP**: Download [releases/HIT_Grad-1.3.0-unsigned.hap](releases/HIT_Grad-1.3.0-unsigned.hap) (or from [GitHub Releases](https://github.com/GK012/hit-grad/releases)) and sign/install it onto your HarmonyOS NEXT device using `hap_installer` or DevEco Studio.
+- **Run unit tests (`26/26 passing`)**:
   ```powershell
   $env:NODE_PATH = "<DevEco Studio>\plugins\codelinter\node_modules"
-  node --test scripts/grad-eas.test.cjs scripts/market-intel.test.cjs
+  node --test scripts/grad-eas.test.cjs scripts/market-intel.test.cjs scripts/v130-features.test.cjs
   ```
 
 ---
