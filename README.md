@@ -44,6 +44,8 @@
 ### ✨ v1.3.2 纯色白天 / 夜间模式与效率升级
 
 > v1.3.2 修复：补充 `zh_CN` 权限使用理由资源，满足华为 AGC 中文权限声明校验（此前包体仅默认资源被识别为 `en_US`，导致中文权限理由为空、测试版本无法提交）。
+>
+> ✅ `v1.3.2`（`1030200`）已通过华为应用市场邀请测试审核，测试邀请已下发，可在 HarmonyOS NEXT 手机 / 平板 / 电脑上安装体验。
 
 1. **简洁纯色白天 / 夜间模式**
    - 去除渐变墙纸与彩色光斑，采用清晰易读的纯色背景与纯色卡片；「我的 → 外观主题」仅保留 `☀️ 白天模式` / `🌙 夜间模式` 一键切换，全应用文本、卡片、状态栏、原生悬浮底栏与半模态弹层自动适配并记住偏好。
@@ -148,6 +150,7 @@ Organized around **5 core bottom tabs** (`Today` / `Timetable` / `Campus` / `Aca
 - **System Calendar Sync & ICS Export**: Idempotent one-tap HarmonyOS Calendar sync (15-minute reminders), `.ics` export/import, JSON backup/restore, and smart schedule entry.
 - **v1.3.2 Solid Light / Dark Theme & Workspace Upgrade**:
   - Fix: add `zh_CN` permission-reason resources so Huawei AGC can read the Chinese calendar permission reasons from the package (previously only the default resource was mapped to `en_US`, leaving the Chinese reason empty and blocking test submission).
+  - ✅ `v1.3.2` (`1030200`) has passed Huawei AppGallery invite-test review; test invitations have been sent out for HarmonyOS NEXT phones / tablets / PCs.
   - Simple, high-contrast solid light / dark mode switch (with automatic app-wide resource theming and memory), clean solid cards, while keeping the native HarmonyOS immersive-material floating tab bar and native `bindSheet` system-material modals.
   - Capsule-glass / classic-grid timetable switching, course detail progress ring, class start/end weather (Open-Meteo), static HIT Main Campus building map navigation, Bento workbench (GPA ring, exams, tasks, empty classrooms), and BYOK/local smart schedule parsing.
 
