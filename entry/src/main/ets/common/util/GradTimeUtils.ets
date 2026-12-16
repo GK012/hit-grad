@@ -1,7 +1,14 @@
 /**
  * GradTimeUtils.ets — 教学周、日期时间、倒计时与 ICS 课表导出工具。
  */
-import { BellPeriod, defaultBenbuGradSchedule, generateId, GradCourse, GradTimetable } from '../model/GradModels';
+import {
+  BellPeriod,
+  defaultBenbuGradSchedule,
+  generateId,
+  GradCourse,
+  GradTimetable,
+  HitCalendarInfo
+} from '../model/GradModels';
 
 export const WEEKDAY_SHORT: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 export const WEEKDAY_FULL: string[] = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -87,29 +94,143 @@ export class GradTimeUtils {
     return mins > 0 ? hours.toString() + ' 小时 ' + mins.toString() + ' 分后' : hours.toString() + ' 小时后';
   }
 
-  /** 根据学期代码推算合理的默认开学周一（用于初次导入快捷预填，用户可随时修改）。 */
-  static defaultTermStartMs(termCode: string): number {
-    const match: RegExpExecArray | null = /^(\d{4})-(\d{4})([1-4])$/.exec(termCode.trim());
-    if (match === null) {
-      return GradTimeUtils.mondayMsOf(Date.now());
+  /**
+   * 哈工大官方校历表（本部 第一教学周周一 + 标准教学周数）与智能推算兜底。
+   * 已收录 2024-2025 至 2027-2028 学年官方校历起止（如 2025秋=2025-09-01、2026春=2026-03-09、2026夏=2026-07-13、2026秋=2026-08-31）。
+   */
+  static resolveHitCalendar(termCode: string): HitCalendarInfo {
+    const clean: string = termCode.trim().replace(/^DEMO:/i, '');
+    const info: HitCalendarInfo = new HitCalendarInfo();
+    info.termCode = clean;
+
+    const officialStarts: Record<string, string> = {
+      '2024-20251': '2024-09-02',
+      '2024-20252': '2025-02-24',
+      '2024-20253': '2025-06-30',
+      '2025-20261': '2025-09-01',
+      '2025-20262': '2026-03-09',
+      '2025-20263': '2026-07-13',
+      '2026-20271': '2026-08-31',
+      '2026-20272': '2027-03-01',
+      '2026-20273': '2027-07-05',
+      '2027-20281': '2027-08-30',
+      '2027-20282': '2028-02-28',
+      '2027-20283': '2028-07-03'
+    };
+    const officialWeeks: Record<string, number> = {
+      '2024-20251': 19,
+      '2024-20252': 18,
+      '2024-20253': 4,
+      '2025-20261': 19,
+      '2025-20262': 18,
+      '2025-20263': 4,
+      '2026-20271': 19,
+      '2026-20272': 18,
+      '2026-20273': 4,
+      '2027-20281': 19,
+      '2027-20282': 18,
+      '2027-20283': 4
+    };
+
+    const exactYmd: string | undefined = officialStarts[clean];
+    if (exactYmd !== undefined) {
+      info.startDateYmd = exactYmd;
+      info.totalWeeks = officialWeeks[clean] ?? 18;
+      info.exactOfficial = true;
+      info.calendarLabel = '已对齐哈工大官方校历（第一周周一 ' + exactYmd + ' · 共 ' + info.totalWeeks.toString() + ' 教学周）';
+      return info;
     }
+
+    const match: RegExpExecArray | null = /^(\d{4})-(\d{4})([1-4])$/.exec(clean);
+    if (match === null) {
+      const fallbackMs: number = GradTimeUtils.mondayMsOf(Date.now());
+      info.startDateYmd = GradTimeUtils.formatDateYMD(fallbackMs);
+      info.totalWeeks = 18;
+      info.exactOfficial = false;
+      info.calendarLabel = '按当前周推算（可手动按哈工大校历校准）';
+      return info;
+    }
+
     const startYear: number = Number(match[1]);
     const endYear: number = Number(match[2]);
     const term: number = Number(match[3]);
-    let approx: Date;
+    let approxMondayMs: number;
     if (term === 1) {
-      // 秋季学期：一般 9 月第 1 个周一
-      approx = new Date(startYear, 8, 1);
+      // 秋季学期：靠近 9 月 1 日的周一（如 9 月 1 日在周五~周日则顺延至下周一，周一~周四则取所在周周一）
+      const sep1: Date = new Date(startYear, 8, 1);
+      const dow: number = sep1.getDay() === 0 ? 7 : sep1.getDay();
+      if (dow <= 4) {
+        approxMondayMs = GradTimeUtils.mondayMsOf(sep1.getTime());
+      } else {
+        approxMondayMs = GradTimeUtils.mondayMsOf(sep1.getTime()) + 7 * DAY_MS;
+      }
+      info.totalWeeks = 19;
     } else if (term === 2) {
-      // 春季学期：一般次年 2 月底 / 3 月初
-      approx = new Date(endYear, 2, 1);
+      // 春季学期：一般 3 月第 1 个周一
+      const mar1: Date = new Date(endYear, 2, 1);
+      const dow: number = mar1.getDay() === 0 ? 7 : mar1.getDay();
+      approxMondayMs = dow === 1 ? GradTimeUtils.mondayMsOf(mar1.getTime()) :
+        GradTimeUtils.mondayMsOf(mar1.getTime()) + 7 * DAY_MS;
+      info.totalWeeks = 18;
     } else if (term === 3) {
-      // 夏季学期：一般 7 月初
-      approx = new Date(endYear, 6, 1);
+      // 夏季学期：一般 7 月上旬周一
+      const jul6: Date = new Date(endYear, 6, 6);
+      approxMondayMs = GradTimeUtils.mondayMsOf(jul6.getTime());
+      info.totalWeeks = 4;
     } else {
-      approx = new Date(endYear, 0, 10);
+      approxMondayMs = GradTimeUtils.mondayMsOf(new Date(endYear, 0, 10).getTime());
+      info.totalWeeks = 4;
     }
-    return GradTimeUtils.mondayMsOf(approx.getTime());
+    info.startDateYmd = GradTimeUtils.formatDateYMD(approxMondayMs);
+    info.exactOfficial = false;
+    info.calendarLabel = '按哈工大历年校历规律推算（第一周周一 ' + info.startDateYmd + '，可手动微调）';
+    return info;
+  }
+
+  /** 根据学期代码获取哈工大官方校历第一教学周周一时间戳（00:00:00）。 */
+  static defaultTermStartMs(termCode: string): number {
+    const info: HitCalendarInfo = GradTimeUtils.resolveHitCalendar(termCode);
+    const parts: string[] = info.startDateYmd.split('-');
+    if (parts.length === 3) {
+      const y: number = Number(parts[0]);
+      const m: number = Number(parts[1]) - 1;
+      const d: number = Number(parts[2]);
+      return GradTimeUtils.mondayMsOf(new Date(y, m, d).getTime());
+    }
+    return GradTimeUtils.mondayMsOf(Date.now());
+  }
+
+  /** 根据学期代码返回哈工大官方校历标准教学总周数。 */
+  static defaultTermTotalWeeks(termCode: string): number {
+    return GradTimeUtils.resolveHitCalendar(termCode).totalWeeks;
+  }
+
+  /** 返回当前教学时段标签（如「上午 · 第1-2节」「午休」「下午 · 第5-6节 (13:45起)」）。 */
+  static currentPeriodBanner(nowMs: number = Date.now()): string {
+    const d: Date = new Date(nowMs);
+    const mins: number = d.getHours() * 60 + d.getMinutes();
+    const periods: BellPeriod[] = defaultBenbuGradSchedule();
+    for (let i: number = 0; i < periods.length; i++) {
+      const p: BellPeriod = periods[i];
+      if (mins >= p.startMinutes() && mins <= p.endMinutes()) {
+        const phase: string = p.index <= 4 ? '上午' : (p.index <= 8 ? '下午' : '晚间');
+        return phase + '第 ' + p.index.toString() + ' 节进行中（' + p.startLabel() + '-' + p.endLabel() + '）';
+      }
+      if (i + 1 < periods.length && mins > p.endMinutes() && mins < periods[i + 1].startMinutes()) {
+        const nextP: BellPeriod = periods[i + 1];
+        if (p.index === 4) {
+          return '午间休息 · 下午第 5 节 13:45 上课';
+        }
+        if (p.index === 8) {
+          return '傍晚休息 · 晚间第 9 节 18:30 上课';
+        }
+        return '课间休息 · 下一节 ' + nextP.startLabel() + '（第 ' + nextP.index.toString() + ' 节）';
+      }
+    }
+    if (mins < periods[0].startMinutes()) {
+      return '早间 · 上午第 1 节 08:00 上课';
+    }
+    return '晚间第 12 节已结束（22:15 下课）';
   }
 
   /** 返回当天所有课程及其精确时间戳与状态。 */

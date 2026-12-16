@@ -307,7 +307,7 @@ struct ImportTimetablePage {
       this.errorMsg = '该学期暂未查询到排课记录，请确认学期选择是否正确';
       return;
     }
-    let maxWeek: number = 16;
+    let maxWeek: number = GradTimeUtils.defaultTermTotalWeeks(term.getCode());
     for (let i: number = 0; i < courses.length; i++) {
       for (let w: number = 0; w < courses[i].weeks.length; w++) {
         if (courses[i].weeks[w] > maxWeek) {
@@ -480,9 +480,11 @@ struct ImportTimetablePage {
                       .fontSize(16)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(GradTheme.TEXT);
-                    Text('已按学期自动推算，可点击手动校准')
+                    Text(this.selectedTerm() !== undefined ?
+                      GradTimeUtils.resolveHitCalendar(this.selectedTerm()!.getCode()).calendarLabel :
+                      '已按哈工大校历自动同步，可点击手动微调')
                       .fontSize(12)
-                      .fontColor(GradTheme.TEXT_MUTED);
+                      .fontColor(GradTheme.PRIMARY);
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start);
@@ -581,25 +583,34 @@ struct ImportTimetablePage {
               .borderRadius(12);
             }
 
-            // 本部研究生作息时间预览
+            // 哈工大校本部官方标准作息时间预览
             Column({ space: 8 }) {
-              Text('本部研究生每日作息（12 节）')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(GradTheme.TEXT)
-                .width('100%');
+              Row() {
+                Text('哈工大校本部官方作息时间（12 节）')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(GradTheme.TEXT)
+                  .layoutWeight(1);
+                Text('下午 13:45 / 晚间 18:30')
+                  .fontSize(11)
+                  .fontColor(GradTheme.PRIMARY);
+              }
+              .width('100%');
               ForEach(this.schedule, (p: BellPeriod) => {
                 Row() {
-                  Text('第 ' + p.index.toString() + ' 节')
+                  Text((p.index <= 4 ? '上午 ' : (p.index <= 8 ? '下午 ' : '晚间 ')) + '第 ' + p.index.toString() + ' 节')
                     .fontSize(13)
                     .fontColor(GradTheme.TEXT)
                     .layoutWeight(1);
                   Text(p.startLabel() + ' - ' + p.endLabel())
                     .fontSize(13)
-                    .fontColor(GradTheme.TEXT_SECONDARY);
+                    .fontWeight(p.index === 1 || p.index === 5 || p.index === 9 ? FontWeight.Medium : FontWeight.Regular)
+                    .fontColor(p.index === 1 || p.index === 5 || p.index === 9 ? GradTheme.PRIMARY : GradTheme.TEXT_SECONDARY);
                 }
                 .width('100%')
-                .padding({ top: 4, bottom: 4 });
+                .padding({ top: 4, bottom: 4 })
+                .border(p.index === 5 || p.index === 9 ?
+                  { width: { top: 0.8 }, color: GradTheme.DIVIDER } : { width: 0 });
               }, (p: BellPeriod) => p.index.toString());
             }
             .width('100%')

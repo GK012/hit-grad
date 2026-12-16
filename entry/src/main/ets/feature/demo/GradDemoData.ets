@@ -112,7 +112,7 @@ export class GradDemoData {
     t1.id = 'demo_task_1';
     t1.title = '整理本周组会汇报 PPT 与仿真对比图';
     t1.category = '组会';
-    t1.dueText = '本周五 14:00';
+    t1.dueText = '本周五 13:45';
     t1.note = '重点补充网格无关性验证结果';
 
     const t2: GradTaskItem = new GradTaskItem();
@@ -219,7 +219,7 @@ export class GradDemoData {
       'college',
       '航天学院关于组织研究生中期检查与学术交流会的通知（示例）',
       '面向二年级硕士及博士研究生，请按所在学科方向提交中期检查报告与汇报 PPT。',
-      ['🏛 航天学院', '🎓 研二 / 博士生', '📅 下周三 14:00'],
+      ['🏛 航天学院', '🎓 研二 / 博士生', '📅 下周三 13:45'],
       ['学院通知', '中期检查'],
       '2026-12-11',
       80,

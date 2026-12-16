@@ -9,6 +9,7 @@ const cache = new Map();
 const rcp = {};
 
 global.$r = ref => ref;
+global.ClickEffectLevel = { LIGHT: 0, MIDDLE: 1, HEAVY: 2 };
 
 function load(file) {
   file = path.resolve(root, file);
@@ -18,6 +19,20 @@ function load(file) {
   const req = name => {
     if (name === '@kit.RemoteCommunicationKit') return { rcp };
     if (name === '@kit.PerformanceAnalysisKit') return { hilog: { info() {}, warn() {}, error() {} } };
+    if (name === '@kit.ArkUI') {
+      return {
+        curves: { springMotion: () => ({}), responsiveSpringMotion: () => ({}) },
+        uiMaterial: {
+          ImmersiveStyle: { ULTRA_THIN: 0, THIN: 1, REGULAR: 2, THICK: 3, ULTRA_THICK: 4 },
+          isImmersiveMaterialSupported: () => true,
+          ImmersiveMaterial: class {
+            constructor(opts) {
+              this.opts = opts;
+            }
+          }
+        }
+      };
+    }
     if (name.startsWith('@kit.')) return {};
     return load(path.resolve(path.dirname(file), name + '.ets'));
   };
@@ -28,7 +43,7 @@ function load(file) {
   return mod.exports;
 }
 
-const { GradAppearanceConfig, GradCourse, GradTimetable } = load('common/model/GradModels.ets');
+const { defaultBenbuGradSchedule, GradAppearanceConfig, GradCourse, GradTimetable } = load('common/model/GradModels.ets');
 const { GradTheme } = load('common/theme/GradTheme.ets');
 const { GradTimeUtils } = load('common/util/GradTimeUtils.ets');
 const { HitCampusMap } = load('feature/campus/HitCampusMap.ets');
@@ -79,7 +94,7 @@ test('HitWeatherService parses Open-Meteo JSON, builds class start/end weather, 
   assert.equal(parsed.currentTempC, -9);
   assert.equal(parsed.currentDesc, '晴');
 
-  const clsW = HitWeatherService.buildClassWeather(parsed, '2026-12-15', 18, '18:45', 21, '21:35');
+  const clsW = HitWeatherService.buildClassWeather(parsed, '2026-12-15', 18, '18:30', 21, '21:20');
   assert.equal(clsW.available, true);
   assert.equal(clsW.startTempText, '-11°C');
   assert.equal(clsW.endTempText, '-16°C');
@@ -138,12 +153,43 @@ test('SmartScheduleParser extracts exam and group meeting fields locally without
   assert.equal(taskDraft.kind, 'task');
   assert.equal(taskDraft.category, '组会');
   assert.equal(taskDraft.dateText, '2026-12-18');
-  assert.equal(taskDraft.timeText, '18:45-21:35');
+  assert.equal(taskDraft.timeText, '18:30-21:20');
   assert.equal(taskDraft.location, '格物504');
   assert.ok(taskDraft.note.includes('PPT'));
+
+  const afternoonTask = SmartScheduleParser.parseLocally(
+    '本周四 第5-6节 正心212 高等弹性力学答疑',
+    nowMs
+  );
+  assert.equal(afternoonTask.timeText, '13:45-15:30');
 });
 
-test('GradTheme computes course progress ring and resolves capsule palettes & light/dark mode', () => {
+test('HIT official 12-period schedule (afternoon 13:45, evening 18:30) and academic calendar dates match HIT calendar', () => {
+  const periods = defaultBenbuGradSchedule();
+  assert.equal(periods.length, 12);
+  // 上午 08:00 - 11:45
+  assert.equal(periods[0].startLabel() + '-' + periods[0].endLabel(), '08:00-08:50');
+  assert.equal(periods[3].startLabel() + '-' + periods[3].endLabel(), '10:55-11:45');
+  // 下午 13:45 - 17:30（修正此前误写的 14:00）
+  assert.equal(periods[4].startLabel() + '-' + periods[4].endLabel(), '13:45-14:35');
+  assert.equal(periods[5].startLabel() + '-' + periods[5].endLabel(), '14:40-15:30');
+  assert.equal(periods[6].startLabel() + '-' + periods[6].endLabel(), '15:45-16:35');
+  assert.equal(periods[7].startLabel() + '-' + periods[7].endLabel(), '16:40-17:30');
+  // 晚间 18:30 - 22:15（修正此前误写的 18:45）
+  assert.equal(periods[8].startLabel() + '-' + periods[8].endLabel(), '18:30-19:20');
+  assert.equal(periods[9].startLabel() + '-' + periods[9].endLabel(), '19:25-20:15');
+  assert.equal(periods[10].startLabel() + '-' + periods[10].endLabel(), '20:30-21:20');
+  assert.equal(periods[11].startLabel() + '-' + periods[11].endLabel(), '21:25-22:15');
+
+  // 哈工大官方校历第一周周一核验
+  assert.equal(GradTimeUtils.formatDateYMD(GradTimeUtils.defaultTermStartMs('2025-20261')), '2025-09-01');
+  assert.equal(GradTimeUtils.formatDateYMD(GradTimeUtils.defaultTermStartMs('2025-20262')), '2026-03-09');
+  assert.equal(GradTimeUtils.formatDateYMD(GradTimeUtils.defaultTermStartMs('2025-20263')), '2026-07-13');
+  assert.equal(GradTimeUtils.formatDateYMD(GradTimeUtils.defaultTermStartMs('2026-20271')), '2026-08-31');
+  assert.equal(GradTimeUtils.resolveHitCalendar('2026-20271').exactOfficial, true);
+});
+
+test('GradTheme computes course progress ring, liquid glass material, and capsule palettes', () => {
   const c = new GradCourse();
   c.name = '高等结构动力学';
   c.weeks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
@@ -155,5 +201,9 @@ test('GradTheme computes course progress ring and resolves capsule palettes & li
   const cap = GradTheme.capsuleStyle(c.name, 0, 0);
   assert.ok(cap.bgTop.startsWith('#'));
   assert.ok(cap.titleColor.startsWith('#'));
-  assert.equal(new GradAppearanceConfig().themeMode, 'light');
+  const cfg = new GradAppearanceConfig();
+  assert.equal(cfg.themeMode, 'light');
+  assert.equal(cfg.liquidGlass, true);
+  assert.ok(GradTheme.buildImmersiveMaterial(1, true, false, true));
+  assert.equal(GradTheme.buildImmersiveMaterial(1, true, false, false), undefined);
 });

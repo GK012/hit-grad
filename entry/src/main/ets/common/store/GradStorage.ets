@@ -624,6 +624,7 @@ export class GradStorage {
       const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
       const tm: string = String(rec['themeMode'] ?? '').trim();
       if (tm === 'light' || tm === 'dark') cfg.themeMode = tm;
+      if (typeof rec['liquidGlass'] === 'boolean') cfg.liquidGlass = rec['liquidGlass'] === true;
       const st: string = String(rec['timetableStyle'] ?? '').trim();
       if (st === 'capsule' || st === 'classic') cfg.timetableStyle = st;
       const pal: string = String(rec['paletteStyle'] ?? '').trim();

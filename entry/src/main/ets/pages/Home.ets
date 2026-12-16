@@ -8,7 +8,7 @@
  *  4. 首页与工作台直达「✨ AI / 本地一句话智能速记」（支持粘贴导师/教务通知自动建考试与科研待办）。
  */
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
-import { uiMaterial } from '@kit.ArkUI';
+import { curves, uiMaterial } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { webview } from '@kit.ArkWeb';
@@ -160,8 +160,15 @@ struct Home {
 
   private periods: BellPeriod[] = defaultBenbuGradSchedule();
   private clockTimer: number = -1;
+  private tabsCtrl: TabsController = new TabsController();
+  /** 课表左右横滑切周动画位移 */
+  @State weekSlideOffsetX: number = 0;
 
-  /** 切换应用级白天 / 夜间模式（系统资源颜色自动适配） */
+  private isDarkTheme(): boolean {
+    return this.appearance.themeMode === 'dark';
+  }
+
+  /** 切换应用级白天 / 夜间模式（带柔和弹簧过渡） */
   private applyThemeMode(mode: string): void {
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -171,46 +178,87 @@ struct Home {
     }
   }
 
-  /** 鸿蒙 API 26 原生沉浸光感材质：系统级折射/高光/流光/按压光感反馈 */
-  private immersiveMaterial(style: uiMaterial.ImmersiveStyle, interactive: boolean,
-    materialColor: string = '#1FFFFFFF'): uiMaterial.ImmersiveMaterial | undefined {
-    try {
-      if (uiMaterial.isImmersiveMaterialSupported()) {
-        return new uiMaterial.ImmersiveMaterial({
-          style: style,
-          materialColor: materialColor,
-          colorInvert: false,
-          applyShadow: true,
-          interactive: interactive,
-          lightEffect: { color: '#D9FFFFFF' }
-        });
-      }
-    } catch (e) {
-    }
-    return undefined;
+  /** 鸿蒙 API 26 原生沉浸光感液态玻璃材质：系统级折射/高光/流光/按压光感反馈 */
+  private immersiveMaterial(style: uiMaterial.ImmersiveStyle, interactive: boolean): uiMaterial.ImmersiveMaterial | undefined {
+    return GradTheme.buildImmersiveMaterial(
+      style,
+      interactive,
+      this.isDarkTheme(),
+      this.appearance.liquidGlass
+    );
   }
 
-  /** 纯色卡片：清晰易读，自动适配白天 / 夜间模式 */
+  /** 丝滑弹簧切换教学周（支持顶部按钮与课表区域左右滑动手势） */
+  private switchViewingWeek(delta: number): void {
+    const maxW: number = this.activeTimetable?.totalWeeks ?? 24;
+    const target: number = Math.max(1, Math.min(maxW, this.viewingWeek + delta));
+    if (target === this.viewingWeek) {
+      return;
+    }
+    this.weekSlideOffsetX = delta > 0 ? 22 : -22;
+    this.getUIContext().animateTo({ curve: GradTheme.springSmooth() }, () => {
+      this.viewingWeek = target;
+      this.weekSlideOffsetX = 0;
+    });
+  }
+
+  /**
+   * 纯净液态玻璃卡片：
+   *  - 开启液态玻璃时：实时背景模糊折射 + 自适应半透玻璃底色 + 1px 斜向镜面高光边 + 轻柔弥散阴影（文字清晰不花哨）；
+   *  - 关闭液态玻璃时：退化为极简纯色高对比卡片。
+   */
   @Styles
   glassCard() {
-    .backgroundColor(GradTheme.SURFACE)
-    .border({ width: 0.8, color: GradTheme.DIVIDER })
-    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
+    .backgroundColor(this.appearance.liquidGlass ? Color.Transparent : GradTheme.SURFACE)
+    .backgroundEffect(this.appearance.liquidGlass ? {
+      radius: GradTheme.GLASS_BLUR,
+      saturation: GradTheme.GLASS_SATURATION,
+      brightness: this.isDarkTheme() ? GradTheme.GLASS_BRIGHTNESS_DARK : GradTheme.GLASS_BRIGHTNESS_LIGHT,
+      color: this.isDarkTheme() ? GradTheme.GLASS_TINT_DARK : GradTheme.GLASS_TINT
+    } : undefined)
+    .border(this.appearance.liquidGlass ? {
+      width: 0.9,
+      color: {
+        top: this.isDarkTheme() ? GradTheme.GLASS_EDGE_TOP_DARK : GradTheme.GLASS_EDGE_TOP,
+        left: this.isDarkTheme() ? GradTheme.GLASS_EDGE_LEFT_DARK : GradTheme.GLASS_EDGE_LEFT,
+        right: this.isDarkTheme() ? GradTheme.GLASS_EDGE_RIGHT_DARK : GradTheme.GLASS_EDGE_RIGHT,
+        bottom: this.isDarkTheme() ? GradTheme.GLASS_EDGE_BOTTOM_DARK : GradTheme.GLASS_EDGE_BOTTOM
+      }
+    } : { width: 0.8, color: GradTheme.DIVIDER })
+    .shadow({ radius: 16, color: this.isDarkTheme() ? '#2E000000' : '#120F172A', offsetX: 0, offsetY: 5 })
   }
 
-  /** 卡片内部的二级色块 */
+  /** 卡片内部的薄片玻璃胶囊 */
   @Styles
   glassInner() {
-    .backgroundColor(GradTheme.SURFACE_ALT)
-    .border({ width: 0.8, color: GradTheme.DIVIDER })
+    .backgroundColor(this.appearance.liquidGlass
+      ? (this.isDarkTheme() ? GradTheme.GLASS_INNER_DARK : GradTheme.GLASS_INNER)
+      : GradTheme.SURFACE_ALT)
+    .border({
+      width: 0.8,
+      color: this.appearance.liquidGlass
+        ? (this.isDarkTheme() ? GradTheme.GLASS_EDGE_TOP_DARK : '#CCFFFFFF')
+        : GradTheme.DIVIDER
+    })
   }
 
-  /** 浮层 / 弹层内的纯色卡片 */
+  /** 浮层 / 弹层内的厚液态玻璃卡片 */
   @Styles
   glassSheet() {
-    .backgroundColor(GradTheme.SURFACE)
-    .border({ width: 0.8, color: GradTheme.DIVIDER })
-    .shadow({ radius: 24, color: '#26000000', offsetX: 0, offsetY: 8 })
+    .backgroundColor(this.appearance.liquidGlass ? Color.Transparent : GradTheme.SURFACE)
+    .backgroundEffect(this.appearance.liquidGlass ? {
+      radius: 48,
+      saturation: 1.7,
+      brightness: this.isDarkTheme() ? 0.94 : 1.06,
+      color: this.isDarkTheme() ? GradTheme.GLASS_SHEET_TINT_DARK : GradTheme.GLASS_SHEET_TINT
+    } : undefined)
+    .border({
+      width: 1,
+      color: this.appearance.liquidGlass
+        ? (this.isDarkTheme() ? GradTheme.GLASS_EDGE_TOP_DARK : GradTheme.GLASS_EDGE_TOP)
+        : GradTheme.DIVIDER
+    })
+    .shadow({ radius: 28, color: '#2E000000', offsetX: 0, offsetY: 10 })
   }
 
   private bottomReserve(): number {
@@ -334,13 +382,16 @@ struct Home {
   private async saveAppearanceUpdate(next: GradAppearanceConfig): Promise<void> {
     const copy: GradAppearanceConfig = new GradAppearanceConfig();
     copy.themeMode = next.themeMode;
+    copy.liquidGlass = next.liquidGlass;
     copy.timetableStyle = next.timetableStyle;
     copy.paletteStyle = next.paletteStyle;
     copy.showRoom = next.showRoom;
     copy.showTeacher = next.showTeacher;
     copy.fadePastCourses = next.fadePastCourses;
     copy.colorSeed = next.colorSeed;
-    this.appearance = copy;
+    this.getUIContext().animateTo({ curve: GradTheme.springSmooth() }, () => {
+      this.appearance = copy;
+    });
     this.applyThemeMode(copy.themeMode);
     await GradStorage.getInstance().saveAppearance(copy);
   }
@@ -713,10 +764,42 @@ struct Home {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      // 纯色背景（白天 / 夜间模式由系统资源色自动切换）
-      // 鸿蒙原生 Tabs 悬浮沉浸光感底栏：barPosition=End + barOverlap + 系统 ImmersiveMaterial
-      // 系统材质自带毛玻璃折射、高光描边、材质流光与按压点光源反馈
-      Tabs({ barPosition: BarPosition.End, index: this.currentTab }) {
+      // 纯净高可读底色 + 顶部极柔和的哈工大工大蓝环境柔光（让液态玻璃拥有细腻的折射层次，同时绝不花哨抢字）
+      if (this.appearance.liquidGlass) {
+        Stack() {
+          Column()
+            .width(340)
+            .height(260)
+            .position({ x: -80, y: -70 })
+            .radialGradient({
+              center: [170, 130],
+              radius: 170,
+              colors: [
+                [this.isDarkTheme() ? '#261D4ED8' : '#243B82F6', 0.0],
+                ['#00000000', 1.0]
+              ]
+            });
+          Column()
+            .width(300)
+            .height(240)
+            .position({ x: '52%', y: -60 })
+            .radialGradient({
+              center: [150, 120],
+              radius: 150,
+              colors: [
+                [this.isDarkTheme() ? '#1F0F766E' : '#1E06B6D4', 0.0],
+                ['#00000000', 1.0]
+              ]
+            });
+        }
+        .width('100%')
+        .height('100%')
+        .clip(true)
+        .hitTestBehavior(HitTestMode.None);
+      }
+
+      // 鸿蒙原生 Tabs 悬浮液态玻璃底栏：barPosition=End + barOverlap + 系统 ImmersiveMaterial + 物理弹簧切换
+      Tabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsCtrl }) {
         TabContent() {
           this.todayTab();
         }
@@ -751,16 +834,18 @@ struct Home {
       .barPosition(BarPosition.End)
       .barOverlap(true)
       .scrollable(false)
-      .animationDuration(280)
+      .animationCurve(GradTheme.springSmooth())
       .barHeight(NAV_BAR_HEIGHT + 4)
       .barFloatingStyle({
         barSideMargin: 18,
         barBottomMargin: Math.max(10, this.navBarInset),
         adaptToHandedness: true,
-        systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THIN, false, '#14FFFFFF')
+        systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THIN, true)
       })
       .onChange((index: number) => {
-        this.currentTab = index;
+        this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+          this.currentTab = index;
+        });
       })
       .width('100%')
       .height('100%');
@@ -776,7 +861,7 @@ struct Home {
           preferType: SheetType.BOTTOM,
           enableFloatingDragBar: true,
           maskColor: '#33000000',
-          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true, '#14FFFFFF'),
+          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true),
           onDisappear: () => {
             this.showTimetableSettings = false;
           }
@@ -791,7 +876,7 @@ struct Home {
           preferType: SheetType.BOTTOM,
           enableFloatingDragBar: true,
           maskColor: '#33000000',
-          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true, '#14FFFFFF'),
+          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true),
           onDisappear: () => {
             this.selectedCourse = undefined;
           }
@@ -806,7 +891,7 @@ struct Home {
           preferType: SheetType.BOTTOM,
           enableFloatingDragBar: true,
           maskColor: '#33000000',
-          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true, '#14FFFFFF'),
+          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true),
           onDisappear: () => {
             this.showAddCourse = false;
           }
@@ -821,7 +906,7 @@ struct Home {
           preferType: SheetType.BOTTOM,
           enableFloatingDragBar: true,
           maskColor: '#33000000',
-          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true, '#14FFFFFF'),
+          systemMaterial: this.immersiveMaterial(uiMaterial.ImmersiveStyle.THICK, true),
           onDisappear: () => {
             this.showImportTextModal = false;
           }
@@ -857,11 +942,11 @@ struct Home {
     .height(48)
     .borderRadius(24)
     .justifyContent(FlexAlign.Center)
-    .backgroundColor(Color.Transparent)
+    .backgroundColor(this.currentTab === p.index && !this.appearance.liquidGlass ? GradTheme.PRIMARY_SOFT : Color.Transparent)
     .systemMaterial(this.currentTab === p.index ?
-      this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true, '#26FFFFFF') : undefined)
-    .scale({ x: this.currentTab === p.index ? 1.03 : 1, y: this.currentTab === p.index ? 1.03 : 1 })
-    .animation({ duration: 260, curve: Curve.FastOutSlowIn });
+      this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true) : undefined)
+    .scale({ x: this.currentTab === p.index ? 1.05 : 1, y: this.currentTab === p.index ? 1.05 : 1 })
+    .animation({ curve: GradTheme.springFast() });
   }
 
   // ==================== Tab 0: 今日 ====================
@@ -888,7 +973,7 @@ struct Home {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1);
 
-        // 哈尔滨本部实时天气胶囊
+        // 哈尔滨本部实时天气胶囊（支持液态玻璃点光源按压回弹）
         Row({ space: 4 }) {
           Text(this.campusWeather !== undefined ?
             this.campusWeather.currentTempC.toString() + '°C ' + this.campusWeather.currentDesc :
@@ -900,6 +985,8 @@ struct Home {
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
         .borderRadius(14)
         .glassCard()
+        .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+        .clickEffect(GradTheme.lightPressFeedback())
         .onClick(() => {
           void this.refreshWeather(true);
           this.getUIContext().getPromptAction().showToast({ message: '正在刷新哈尔滨校区天气…' });
@@ -1045,6 +1132,7 @@ struct Home {
                 .padding(14)
                 .glassCard()
                 .borderRadius(18)
+                .clickEffect(GradTheme.pressFeedback())
                 .onClick(() => {
                   this.openCourseDetail(slot.course);
                 });
@@ -1132,6 +1220,7 @@ struct Home {
       }
       .width('100%')
       .layoutWeight(1)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .scrollBar(BarState.Off);
     }
     .width('100%')
@@ -1159,6 +1248,8 @@ struct Home {
     .padding({ left: 10, right: 10, top: 12, bottom: 12 })
     .borderRadius(18)
     .glassCard()
+    .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+    .clickEffect(GradTheme.pressFeedback())
     .alignItems(HorizontalAlign.Start)
     .onClick(p.onTap);
   }
@@ -1193,7 +1284,7 @@ struct Home {
           }
         }
         .width('100%');
-        Text('专注科研实验、阅读文献或整理课程笔记')
+        Text(GradTimeUtils.currentPeriodBanner(this.nowMs) + ' · 专注科研实验与文献阅读')
           .fontSize(13)
           .fontColor(GradTheme.TEXT_SECONDARY);
       }
@@ -1202,6 +1293,8 @@ struct Home {
     .padding(18)
     .borderRadius(24)
     .glassCard()
+    .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.THIN, true))
+    .clickEffect(GradTheme.pressFeedback())
     .alignItems(HorizontalAlign.Start);
   }
 
@@ -1294,11 +1387,12 @@ struct Home {
                 .backgroundColor(GradTheme.PRIMARY_SOFT)
                 .onClick(() => {
                   const cw: number = GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs);
-                  this.viewingWeek = Math.max(1, cw);
+                  const target: number = Math.max(1, cw);
+                  this.switchViewingWeek(target - this.viewingWeek);
                 });
             }
           }
-          Text(this.activeTimetable?.name || '未导入课表')
+          Text((this.activeTimetable?.name || '未导入课表') + ' · 下午13:45 / 晚18:30（左右滑动切周）')
             .fontSize(11)
             .fontColor(GradTheme.TEXT_SECONDARY)
             .maxLines(1)
@@ -1308,25 +1402,29 @@ struct Home {
         .layoutWeight(1);
 
         Button('<')
-          .width(30)
+          .width(32)
           .height(32)
           .padding(0)
           .fontSize(14)
           .fontColor(GradTheme.TEXT)
           .glassCard()
+          .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+          .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {
-            if (this.viewingWeek > 1) this.viewingWeek--;
+            this.switchViewingWeek(-1);
           });
 
         Button('>')
-          .width(30)
+          .width(32)
           .height(32)
           .padding(0)
           .fontSize(14)
           .fontColor(GradTheme.TEXT)
           .glassCard()
+          .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+          .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {
-            if (this.viewingWeek < (this.activeTimetable?.totalWeeks ?? 24)) this.viewingWeek++;
+            this.switchViewingWeek(1);
           });
 
         Button('样式')
@@ -1335,6 +1433,8 @@ struct Home {
           .fontSize(12)
           .fontColor(GradTheme.PRIMARY)
           .glassCard()
+          .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+          .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {
             this.showTimetableSettings = true;
           });
@@ -1346,6 +1446,7 @@ struct Home {
           .fontSize(17)
           .fontColor(Color.White)
           .backgroundColor(GradTheme.PRIMARY)
+          .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {
             this.openAddCourseModal();
           });
@@ -1397,24 +1498,31 @@ struct Home {
         .borderRadius(16)
         .glassCard();
 
-        // 12 节主体
+        // 12 节主体（左列清晰展示上下课时间，支持左右滑动切周 + 纵向弹簧阻尼回弹）
         Scroll() {
           Row() {
-            // 左侧 1..12 节次时间列
+            // 左侧 1..12 节次时间列（第5节 13:45、第9节 18:30 高亮提示，带上午/下午/晚间细线分隔）
             Column() {
               ForEach(this.periods, (p: BellPeriod) => {
                 Column({ space: 1 }) {
                   Text(p.index.toString())
                     .fontSize(11)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(GradTheme.TEXT_SECONDARY);
+                    .fontWeight(p.index === 1 || p.index === 5 || p.index === 9 ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(p.index === 1 || p.index === 5 || p.index === 9 ? GradTheme.PRIMARY : GradTheme.TEXT_SECONDARY);
                   Text(p.startLabel())
                     .fontSize(8)
-                    .fontColor(GradTheme.TEXT_MUTED);
+                    .fontWeight(p.index === 5 || p.index === 9 ? FontWeight.Medium : FontWeight.Regular)
+                    .fontColor(p.index === 5 || p.index === 9 ? GradTheme.PRIMARY : GradTheme.TEXT_MUTED);
+                  Text(p.endLabel())
+                    .fontSize(7.5)
+                    .fontColor(GradTheme.TEXT_MUTED)
+                    .opacity(0.75);
                 }
                 .width(TIME_COL_WIDTH)
                 .height(PERIOD_ROW_HEIGHT)
-                .justifyContent(FlexAlign.Center);
+                .justifyContent(FlexAlign.Center)
+                .border(p.index === 5 || p.index === 9 ?
+                  { width: { top: 0.8 }, color: GradTheme.DIVIDER } : { width: 0 });
               }, (p: BellPeriod) => p.index.toString());
             }
             .width(TIME_COL_WIDTH);
@@ -1453,11 +1561,23 @@ struct Home {
               '_' + this.appearance.timetableStyle);
           }
           .width('100%')
-          .padding({ right: 6, bottom: this.bottomReserve() });
+          .padding({ right: 6, bottom: this.bottomReserve() })
+          .translate({ x: this.weekSlideOffsetX });
         }
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off);
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        .scrollBar(BarState.Off)
+        .gesture(
+          PanGesture({ direction: PanDirection.Horizontal, distance: 26 })
+            .onActionEnd((event: GestureEvent) => {
+              if (event.offsetX <= -42) {
+                this.switchViewingWeek(1);
+              } else if (event.offsetX >= 42) {
+                this.switchViewingWeek(-1);
+              }
+            })
+        );
       }
       .id('timetable_capture_root')
       .width('100%')
@@ -1525,7 +1645,8 @@ struct Home {
         bottom: '#33FFFFFF'
       }
     })
-    .shadow({ radius: 8, color: '#140F172A', offsetX: 0, offsetY: 3 })
+    .shadow({ radius: 10, color: '#160F172A', offsetX: 0, offsetY: 3 })
+    .clickEffect(GradTheme.lightPressFeedback())
     .onClick(() => {
       this.openCourseDetail(course);
     });
@@ -1565,6 +1686,7 @@ struct Home {
     .alignItems(HorizontalAlign.Start)
     .opacity(this.isCourseFinishedInView(course) ? 0.45 : 1.0)
     .backgroundColor(GradTheme.courseColor(course.name, course.colorIndex, this.appearance.colorSeed))
+    .clickEffect(GradTheme.lightPressFeedback())
     .onClick(() => {
       this.openCourseDetail(course);
     });
@@ -1734,6 +1856,8 @@ struct Home {
             .padding(14)
             .borderRadius(20)
             .glassCard()
+            .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+            .clickEffect(GradTheme.pressFeedback())
             .justifyContent(FlexAlign.SpaceBetween)
             .alignItems(HorizontalAlign.Start)
             .onClick(() => this.openPage('pages/GradePage'));
@@ -1771,6 +1895,8 @@ struct Home {
               .padding(12)
               .borderRadius(18)
               .glassCard()
+              .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+              .clickEffect(GradTheme.pressFeedback())
               .alignItems(HorizontalAlign.Start)
               .onClick(() => this.openPage('pages/ExamTaskPage', { 'tab': 'exam' }));
 
@@ -1790,6 +1916,8 @@ struct Home {
                 .height(68)
                 .borderRadius(18)
                 .glassCard()
+                .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+                .clickEffect(GradTheme.pressFeedback())
                 .justifyContent(FlexAlign.Center)
                 .onClick(() => this.openPage('pages/ExamTaskPage', { 'tab': 'task' }));
 
@@ -1805,6 +1933,8 @@ struct Home {
                 .height(68)
                 .borderRadius(18)
                 .glassCard()
+                .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+                .clickEffect(GradTheme.pressFeedback())
                 .justifyContent(FlexAlign.Center)
                 .onClick(() => this.openPage('pages/ExamTaskPage', { 'smart': '1' }));
               }
@@ -1842,6 +1972,7 @@ struct Home {
                   .padding({ left: 9, right: 9, top: 6, bottom: 6 })
                   .borderRadius(12)
                   .glassInner()
+                  .clickEffect(GradTheme.lightPressFeedback())
                   .onClick(() => {
                     void this.navigateToClassroom(bName);
                   });
@@ -1892,6 +2023,7 @@ struct Home {
       }
       .width('100%')
       .layoutWeight(1)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .scrollBar(BarState.Off);
     }
     .width('100%')
@@ -1929,6 +2061,8 @@ struct Home {
     .padding(12)
     .borderRadius(18)
     .glassCard()
+    .systemMaterial(this.immersiveMaterial(uiMaterial.ImmersiveStyle.ULTRA_THIN, true))
+    .clickEffect(GradTheme.pressFeedback())
     .onClick(onTap);
   }
 
@@ -1979,6 +2113,17 @@ struct Home {
               });
             }
             .width('100%');
+
+            // 液态玻璃沉浸光感开关（纯净底色 + 实时模糊折射 + 1px 镜面高光）
+            this.settingToggleRow({
+              label: '✨ 液态玻璃沉浸光感（纯净高对比）',
+              checked: this.appearance.liquidGlass,
+              onChange: (v: boolean) => {
+                const next: GradAppearanceConfig = this.appearance;
+                next.liquidGlass = v;
+                void this.saveAppearanceUpdate(next);
+              }
+            });
 
             // 课表样式快捷切换
             Text('课表样式')
@@ -2036,10 +2181,30 @@ struct Home {
                 this.openImportModal('json');
               }
             });
+            if (this.activeTimetable !== undefined && this.activeTimetable.termCode.length > 0) {
+              this.actionRow({
+                title: '按哈工大官方校历一键校准当前课表',
+                subtitle: GradTimeUtils.resolveHitCalendar(this.activeTimetable.termCode).calendarLabel,
+                divider: true,
+                onTap: async () => {
+                  if (this.activeTimetable === undefined) return;
+                  const info = GradTimeUtils.resolveHitCalendar(this.activeTimetable.termCode);
+                  this.activeTimetable.startTimeMs = GradTimeUtils.defaultTermStartMs(this.activeTimetable.termCode);
+                  if (this.activeTimetable.totalWeeks < info.totalWeeks) {
+                    this.activeTimetable.totalWeeks = info.totalWeeks;
+                  }
+                  await GradStorage.getInstance().upsertTimetable(this.activeTimetable, true);
+                  await this.reloadAll(true);
+                  this.getUIContext().getPromptAction().showToast({
+                    message: '已对齐哈工大校历：第一周周一 ' + info.startDateYmd
+                  });
+                }
+              });
+            }
             this.actionRow({
               title: '调整当前课表开学日期',
               subtitle: this.activeTimetable !== undefined ?
-                '当前第一周周一：' + GradTimeUtils.formatFullDateCn(this.activeTimetable.startTimeMs) : '暂无课表',
+                '当前第一周周一：' + GradTimeUtils.formatFullDateCn(this.activeTimetable.startTimeMs) + ' · 作息已对齐下午13:45/晚18:30' : '暂无课表',
               divider: true,
               onTap: () => {
                 if (this.activeTimetable === undefined) {
@@ -2148,7 +2313,7 @@ struct Home {
                 }
               });
               this.actionRow({
-                title: '关于工大研助手', subtitle: 'v1.3.2 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
+                title: '关于工大研助手', subtitle: 'v1.3.3 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
                   this.openPage('pages/AboutPage');
                 }
               });
@@ -2176,6 +2341,7 @@ struct Home {
       }
       .width('100%')
       .layoutWeight(1)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .scrollBar(BarState.Off);
     }
     .width('100%')
@@ -2189,12 +2355,15 @@ struct Home {
       .fontWeight(p.active ? FontWeight.Bold : FontWeight.Regular)
       .fontColor(p.active ? Color.White : GradTheme.TEXT_SECONDARY)
       .textAlign(TextAlign.Center)
-      .height(34)
+      .height(36)
       .layoutWeight(1)
-      .borderRadius(17)
-      .backgroundColor(p.active ? GradTheme.PRIMARY : GradTheme.GLASS_INNER)
+      .borderRadius(18)
+      .backgroundColor(p.active ? GradTheme.PRIMARY :
+        (this.isDarkTheme() ? GradTheme.GLASS_INNER_DARK : GradTheme.GLASS_INNER))
       .border({ width: 0.8, color: p.active ? '#66FFFFFF' : GradTheme.DIVIDER })
-      .animation({ duration: 180, curve: Curve.FastOutSlowIn })
+      .scale({ x: p.active ? 1.0 : 0.985, y: p.active ? 1.0 : 0.985 })
+      .clickEffect(GradTheme.lightPressFeedback())
+      .animation({ curve: GradTheme.springFast() })
       .onClick(p.onTap);
   }
 
@@ -2220,6 +2389,7 @@ struct Home {
     .width('100%')
     .padding(14)
     .border(p.divider ? { width: { top: 1 }, color: GradTheme.DIVIDER } : { width: 0 })
+    .clickEffect(GradTheme.pressFeedback())
     .onClick(p.onTap);
   }
 

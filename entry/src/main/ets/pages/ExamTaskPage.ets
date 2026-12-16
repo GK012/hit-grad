@@ -7,6 +7,7 @@
  *  - 考试地点自动识别哈工大本部教学楼，支持一键唤起地图定位导航。
  */
 import { common } from '@kit.AbilityKit';
+import { uiMaterial } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
   generateId,
@@ -26,8 +27,8 @@ import { SmartScheduleDraft, SmartScheduleParser } from '../feature/campus/Smart
 
 const TASK_CATEGORIES: string[] = ['科研', '组会', '论文', '作业', '考试'];
 const SMART_EXAMPLES: string[] = [
-  '下周三晚 18:30-20:30 诚意208 非线性振动闭卷考，座位18号，可带计算器',
-  '本周五 14:00 格物504 课题组组会汇报仿真结果，准备PPT'
+  '下周三晚 18:30-20:15 诚意208 非线性振动闭卷考，座位18号，可带计算器',
+  '本周五 13:45 格物504 课题组组会汇报仿真结果，准备PPT'
 ];
 
 @Entry
@@ -120,25 +121,27 @@ struct ExamTaskPage {
       this.smartUsedAi = draft.usedAi;
       this.smartStatusTip = draft.summaryTip;
 
-      if (draft.kind === 'exam') {
-        this.activeSegment = 1;
-        this.newExamName = draft.title;
-        this.newExamDate = draft.dateText;
-        this.newExamTime = draft.timeText;
-        this.newExamLocation = draft.location;
-        this.newExamSeat = draft.seat;
-        this.newExamNote = draft.note;
-        this.showAddExam = true;
-        this.showAddTask = false;
-      } else {
-        this.activeSegment = 0;
-        this.newTaskTitle = draft.title;
-        this.newTaskCategory = draft.category;
-        this.newTaskDue = [draft.dateText, draft.timeText].filter((s: string): boolean => s.length > 0).join(' ');
-        this.newTaskNote = [draft.location, draft.note].filter((s: string): boolean => s.length > 0).join(' · ');
-        this.showAddTask = true;
-        this.showAddExam = false;
-      }
+      this.getUIContext().animateTo({ curve: GradTheme.springSmooth() }, () => {
+        if (draft.kind === 'exam') {
+          this.activeSegment = 1;
+          this.newExamName = draft.title;
+          this.newExamDate = draft.dateText;
+          this.newExamTime = draft.timeText;
+          this.newExamLocation = draft.location;
+          this.newExamSeat = draft.seat;
+          this.newExamNote = draft.note;
+          this.showAddExam = true;
+          this.showAddTask = false;
+        } else {
+          this.activeSegment = 0;
+          this.newTaskTitle = draft.title;
+          this.newTaskCategory = draft.category;
+          this.newTaskDue = [draft.dateText, draft.timeText].filter((s: string): boolean => s.length > 0).join(' ');
+          this.newTaskNote = [draft.location, draft.note].filter((s: string): boolean => s.length > 0).join(' · ');
+          this.showAddTask = true;
+          this.showAddExam = false;
+        }
+      });
       this.getUIContext().getPromptAction().showToast({
         message: (draft.usedAi ? 'AI 已解析' : '本地已解析') + '并自动填入下方表单'
       });
@@ -262,6 +265,10 @@ struct ExamTaskPage {
           .width(36)
           .height(36)
           .backgroundColor(GradTheme.SURFACE)
+          .systemMaterial(GradTheme.buildImmersiveMaterial(
+            uiMaterial.ImmersiveStyle.ULTRA_THIN, true, this.appearance.themeMode === 'dark', this.appearance.liquidGlass
+          ))
+          .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {
             this.getUIContext().getRouter().back();
           });
@@ -279,8 +286,11 @@ struct ExamTaskPage {
             .fontColor(GradTheme.PRIMARY)
             .backgroundColor(GradTheme.PRIMARY_SOFT)
             .borderRadius(16)
+            .clickEffect(GradTheme.lightPressFeedback())
             .onClick(() => {
-              this.showSmartPanel = !this.showSmartPanel;
+              this.getUIContext().animateTo({ curve: GradTheme.springSmooth() }, () => {
+                this.showSmartPanel = !this.showSmartPanel;
+              });
             });
 
           Button(this.activeSegment === 0 ? '+ 待办' : '+ 考试')
@@ -290,12 +300,15 @@ struct ExamTaskPage {
             .fontColor(Color.White)
             .backgroundColor(GradTheme.PRIMARY)
             .borderRadius(16)
+            .clickEffect(GradTheme.lightPressFeedback())
             .onClick(() => {
-              if (this.activeSegment === 0) {
-                this.showAddTask = !this.showAddTask;
-              } else {
-                this.showAddExam = !this.showAddExam;
-              }
+              this.getUIContext().animateTo({ curve: GradTheme.springSmooth() }, () => {
+                if (this.activeSegment === 0) {
+                  this.showAddTask = !this.showAddTask;
+                } else {
+                  this.showAddExam = !this.showAddExam;
+                }
+              });
             });
         }
         .width('100%')
@@ -443,6 +456,7 @@ struct ExamTaskPage {
         }
         .width('100%')
         .layoutWeight(1)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .scrollBar(BarState.Off);
       }
       .width('100%')
@@ -605,8 +619,12 @@ struct ExamTaskPage {
       .layoutWeight(1)
       .borderRadius(18)
       .backgroundColor(this.activeSegment === idx ? GradTheme.PRIMARY : GradTheme.SURFACE)
+      .clickEffect(GradTheme.lightPressFeedback())
+      .animation({ curve: GradTheme.springFast() })
       .onClick(() => {
-        this.activeSegment = idx;
+        this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+          this.activeSegment = idx;
+        });
       });
   }
 

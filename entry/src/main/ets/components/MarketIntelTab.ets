@@ -8,6 +8,8 @@
  *     同时解锁单篇通知/招聘「AI 划重点」与「AI 读原文提炼硕博要事」。
  */
 import { common } from '@kit.AbilityKit';
+import { uiMaterial } from '@kit.ArkUI';
+import { GradAppearanceConfig } from '../common/model/GradModels';
 import {
   ArticleDetailDigest,
   BUILTIN_PUBLIC_SOURCES,
@@ -42,6 +44,7 @@ export struct MarketIntelTab {
   /** 0 = 校内通知 | 1 = 就业查询 */
   @State activeChannel: number = 0;
   @State config: MarketAiConfig = new MarketAiConfig();
+  @State appearance: GradAppearanceConfig = new GradAppearanceConfig();
 
   // 顶部跨站官方精准检索状态
   @State searchInput: string = '';
@@ -106,6 +109,7 @@ export struct MarketIntelTab {
     this.noticeMeta = await store.loadMarketMeta();
     this.jobItems = await store.loadJobItems();
     this.jobMeta = await store.loadJobMeta();
+    this.appearance = await store.loadAppearance();
   }
 
   private showToast(msg: string): void {
@@ -602,16 +606,32 @@ export struct MarketIntelTab {
           .padding({ left: 16, right: 16, top: 10, bottom: 26 });
         }
         .layoutWeight(1)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .scrollBar(BarState.Off);
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(GradTheme.BG);
+      .backgroundColor(Color.Transparent);
 
-      // 官方正文阅读与可选 AI 划重点弹层
-      if (this.showDetailModal) {
-        this.articleDetailOverlay();
-      }
+      // 官方正文阅读与可选 AI 划重点液态玻璃半模态
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet(this.showDetailModal, this.articleDetailSheet(), {
+          height: SheetSize.MEDIUM,
+          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+          dragBar: true,
+          showClose: false,
+          preferType: SheetType.BOTTOM,
+          enableFloatingDragBar: true,
+          maskColor: '#33000000',
+          systemMaterial: GradTheme.buildImmersiveMaterial(
+            uiMaterial.ImmersiveStyle.THICK, true, this.appearance.themeMode === 'dark', this.appearance.liquidGlass
+          ),
+          onDisappear: () => {
+            this.showDetailModal = false;
+          }
+        });
     }
     .width('100%')
     .height('100%');
@@ -667,7 +687,13 @@ export struct MarketIntelTab {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 8 })
-    .backgroundColor(GradTheme.SURFACE);
+    .backgroundColor(this.appearance.liquidGlass ? Color.Transparent : GradTheme.SURFACE)
+    .backgroundEffect(this.appearance.liquidGlass ? {
+      radius: GradTheme.GLASS_BLUR,
+      saturation: GradTheme.GLASS_SATURATION,
+      brightness: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_BRIGHTNESS_DARK : GradTheme.GLASS_BRIGHTNESS_LIGHT,
+      color: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_TINT_DARK : GradTheme.GLASS_TINT
+    } : undefined);
   }
 
   @Builder
@@ -749,7 +775,13 @@ export struct MarketIntelTab {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 2, bottom: 10 })
-    .backgroundColor(GradTheme.SURFACE);
+    .backgroundColor(this.appearance.liquidGlass ? Color.Transparent : GradTheme.SURFACE)
+    .backgroundEffect(this.appearance.liquidGlass ? {
+      radius: GradTheme.GLASS_BLUR,
+      saturation: GradTheme.GLASS_SATURATION,
+      brightness: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_BRIGHTNESS_DARK : GradTheme.GLASS_BRIGHTNESS_LIGHT,
+      color: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_TINT_DARK : GradTheme.GLASS_TINT
+    } : undefined);
   }
 
   @Builder
@@ -760,7 +792,7 @@ export struct MarketIntelTab {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 6 })
-    .backgroundColor(GradTheme.BG);
+    .backgroundColor(Color.Transparent);
   }
 
   @Builder
@@ -786,8 +818,14 @@ export struct MarketIntelTab {
     .height(36)
     .padding({ left: 8, right: 8 })
     .backgroundColor(this.activeChannel === idx ? GradTheme.PRIMARY : GradTheme.SURFACE)
-    .borderRadius(12)
-    .onClick(() => this.switchChannel(idx));
+    .borderRadius(14)
+    .clickEffect(GradTheme.lightPressFeedback())
+    .animation({ curve: GradTheme.springFast() })
+    .onClick(() => {
+      this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+        this.switchChannel(idx);
+      });
+    });
   }
 
   // ==================== 精准检索结果视图（同时兼容纯官方模式 & AI 原文模式） ====================
@@ -1529,145 +1567,136 @@ export struct MarketIntelTab {
   // ==================== 单篇官方正文阅读 + 可选 AI 划重点弹层 ====================
 
   @Builder
-  private articleDetailOverlay() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#88000000')
-        .onClick(() => {
-          this.showDetailModal = false;
-        });
-
-      Column({ space: 10 }) {
-        Row({ space: 8 }) {
-          Column({ space: 2 }) {
-            Text(this.detailTitle)
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(GradTheme.TEXT)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis });
-            Text(this.detailSource + (this.detailDate.length > 0 ? ' · ' + this.detailDate : ''))
-              .fontSize(11)
-              .fontColor(GradTheme.TEXT_MUTED);
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1);
-
-          Text('关闭')
-            .fontSize(13)
-            .fontColor(GradTheme.TEXT_SECONDARY)
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .backgroundColor(GradTheme.SURFACE_ALT)
-            .borderRadius(8)
-            .onClick(() => {
-              this.showDetailModal = false;
-            });
+  private articleDetailSheet() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Column({ space: 2 }) {
+          Text(this.detailTitle)
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+          Text(this.detailSource + (this.detailDate.length > 0 ? ' · ' + this.detailDate : ''))
+            .fontSize(11)
+            .fontColor(GradTheme.TEXT_MUTED);
         }
-        .width('100%');
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1);
 
-        Scroll() {
-          Column({ space: 10 }) {
-            // AI 划重点结果区（仅当用户触发时展示）
-            if (this.detailDigest !== undefined && this.detailDigest.aiGenerated) {
-              Column({ space: 6 }) {
-                Text('AI 原文划重点')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(GradTheme.PRIMARY);
-                if (this.detailDigest.aiSummary.length > 0) {
-                  Text(this.detailDigest.aiSummary)
-                    .fontSize(13)
-                    .lineHeight(20)
-                    .fontColor(GradTheme.TEXT);
-                }
-                if (this.detailDigest.targetAudience.length > 0) {
-                  Text('🎓 面向群体：' + this.detailDigest.targetAudience)
-                    .fontSize(12)
-                    .fontColor(GradTheme.TEXT_SECONDARY);
-                }
-                if (this.detailDigest.deadlineOrTime.length > 0) {
-                  Text('⏰ 关键时间：' + this.detailDigest.deadlineOrTime)
-                    .fontSize(12)
-                    .fontColor(GradTheme.DANGER);
-                }
-                if (this.detailDigest.locationOrScope.length > 0) {
-                  Text('📍 地点/范围：' + this.detailDigest.locationOrScope)
-                    .fontSize(12)
-                    .fontColor(GradTheme.TEXT_SECONDARY);
-                }
-                ForEach(this.detailDigest.keyPoints, (pt: string, idx: number) => {
-                  Text('• ' + pt)
-                    .fontSize(12)
-                    .lineHeight(18)
-                    .fontColor(GradTheme.TEXT);
-                }, (pt: string, idx: number) => idx.toString() + pt);
+        Text('关闭')
+          .fontSize(13)
+          .fontColor(GradTheme.TEXT_SECONDARY)
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .backgroundColor(GradTheme.SURFACE_ALT)
+          .borderRadius(10)
+          .clickEffect(GradTheme.lightPressFeedback())
+          .onClick(() => {
+            this.showDetailModal = false;
+          });
+      }
+      .width('100%');
+
+      Scroll() {
+        Column({ space: 10 }) {
+          // AI 划重点结果区（仅当用户触发时展示）
+          if (this.detailDigest !== undefined && this.detailDigest.aiGenerated) {
+            Column({ space: 6 }) {
+              Text('AI 原文划重点')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(GradTheme.PRIMARY);
+              if (this.detailDigest.aiSummary.length > 0) {
+                Text(this.detailDigest.aiSummary)
+                  .fontSize(13)
+                  .lineHeight(20)
+                  .fontColor(GradTheme.TEXT);
               }
-              .width('100%')
-              .padding(12)
-              .backgroundColor(GradTheme.PRIMARY_SOFT)
-              .borderRadius(12)
-              .alignItems(HorizontalAlign.Start);
+              if (this.detailDigest.targetAudience.length > 0) {
+                Text('🎓 面向群体：' + this.detailDigest.targetAudience)
+                  .fontSize(12)
+                  .fontColor(GradTheme.TEXT_SECONDARY);
+              }
+              if (this.detailDigest.deadlineOrTime.length > 0) {
+                Text('⏰ 关键时间：' + this.detailDigest.deadlineOrTime)
+                  .fontSize(12)
+                  .fontColor(GradTheme.DANGER);
+              }
+              if (this.detailDigest.locationOrScope.length > 0) {
+                Text('📍 地点/范围：' + this.detailDigest.locationOrScope)
+                  .fontSize(12)
+                  .fontColor(GradTheme.TEXT_SECONDARY);
+              }
+              ForEach(this.detailDigest.keyPoints, (pt: string, idx: number) => {
+                Text('• ' + pt)
+                  .fontSize(12)
+                  .lineHeight(18)
+                  .fontColor(GradTheme.TEXT);
+              }, (pt: string, idx: number) => idx.toString() + pt);
             }
-
-            // 官方原文正文（零 Key 即可直接阅读）
-            Text(this.detailLoadingText ? '正在拉取哈工大官网正文...' : '官方原文正文')
-              .fontSize(12)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(GradTheme.TEXT_SECONDARY)
-              .width('100%');
-
-            Text(this.detailPlainText.length > 0 ? this.detailPlainText : '暂未提取到正文，请点击下方“浏览器打开原文”查看完整附件与排版。')
-              .fontSize(13)
-              .lineHeight(21)
-              .fontColor(GradTheme.TEXT)
-              .width('100%');
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
-        }
-        .constraintSize({ maxHeight: 360 })
-        .scrollBar(BarState.Auto);
-
-        Row({ space: 10 }) {
-          Button(this.detailAiLoading ? '提炼中...' : (this.config.hasAiReady() ? 'AI 划重点' : '配置 AI 划重点'))
-            .layoutWeight(1)
-            .height(40)
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(GradTheme.PRIMARY)
+            .width('100%')
+            .padding(12)
             .backgroundColor(GradTheme.PRIMARY_SOFT)
             .borderRadius(12)
-            .enabled(!this.detailAiLoading && !this.detailLoadingText)
-            .onClick(() => {
-              void this.runSingleArticleAiHighlight();
-            });
+            .alignItems(HorizontalAlign.Start);
+          }
 
-          Button('浏览器打开原文')
-            .layoutWeight(1)
-            .height(40)
+          // 官方原文正文（零 Key 即可直接阅读）
+          Text(this.detailLoadingText ? '正在拉取哈工大官网正文...' : '官方原文正文')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT_SECONDARY)
+            .width('100%');
+
+          Text(this.detailPlainText.length > 0 ? this.detailPlainText : '暂未提取到正文，请点击下方“浏览器打开原文”查看完整附件与排版。')
             .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-            .backgroundColor(GradTheme.PRIMARY)
-            .borderRadius(12)
-            .enabled(this.detailUrl.length > 0)
-            .onClick(() => {
-              const targetUrl: string = this.detailUrl;
-              const targetTitle: string = this.detailTitle;
-              this.showDetailModal = false;
-              this.openSourceUrl(targetUrl, targetTitle);
-            });
+            .lineHeight(21)
+            .fontColor(GradTheme.TEXT)
+            .width('100%');
         }
-        .width('100%');
+        .width('100%')
+        .alignItems(HorizontalAlign.Start);
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 24 })
-      .backgroundColor(GradTheme.SURFACE)
-      .borderRadius({ topLeft: 20, topRight: 20 });
+      .layoutWeight(1)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      .scrollBar(BarState.Auto);
+
+      Row({ space: 10 }) {
+        Button(this.detailAiLoading ? '提炼中...' : (this.config.hasAiReady() ? 'AI 划重点' : '配置 AI 划重点'))
+          .layoutWeight(1)
+          .height(40)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(GradTheme.PRIMARY)
+          .backgroundColor(GradTheme.PRIMARY_SOFT)
+          .borderRadius(12)
+          .clickEffect(GradTheme.lightPressFeedback())
+          .enabled(!this.detailAiLoading && !this.detailLoadingText)
+          .onClick(() => {
+            void this.runSingleArticleAiHighlight();
+          });
+
+        Button('浏览器打开原文')
+          .layoutWeight(1)
+          .height(40)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(GradTheme.PRIMARY)
+          .borderRadius(12)
+          .clickEffect(GradTheme.lightPressFeedback())
+          .enabled(this.detailUrl.length > 0)
+          .onClick(() => {
+            const targetUrl: string = this.detailUrl;
+            const targetTitle: string = this.detailTitle;
+            this.showDetailModal = false;
+            this.openSourceUrl(targetUrl, targetTitle);
+          });
+      }
+      .width('100%');
     }
     .width('100%')
-    .height('100%');
+    .height('100%')
+    .padding({ left: 18, right: 18, top: 10, bottom: 26 });
   }
 }

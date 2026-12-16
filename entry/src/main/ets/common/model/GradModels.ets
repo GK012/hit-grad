@@ -39,22 +39,31 @@ export class BellPeriod {
   }
 }
 
-/** 哈工大本部研究生官方作息时间（12 节，08:00–22:30）。 */
+/** 哈工大校本部官方标准作息时间表（12 节，08:00–22:15；下午 13:45 上课，晚间 18:30 上课）。 */
 export function defaultBenbuGradSchedule(): BellPeriod[] {
   return [
     new BellPeriod(1, 8, 0, 8, 50),
     new BellPeriod(2, 8, 55, 9, 45),
     new BellPeriod(3, 10, 0, 10, 50),
     new BellPeriod(4, 10, 55, 11, 45),
-    new BellPeriod(5, 14, 0, 14, 50),
-    new BellPeriod(6, 14, 55, 15, 45),
-    new BellPeriod(7, 16, 0, 16, 50),
-    new BellPeriod(8, 16, 55, 17, 45),
-    new BellPeriod(9, 18, 45, 19, 35),
-    new BellPeriod(10, 19, 40, 20, 30),
-    new BellPeriod(11, 20, 45, 21, 35),
-    new BellPeriod(12, 21, 40, 22, 30)
+    new BellPeriod(5, 13, 45, 14, 35),
+    new BellPeriod(6, 14, 40, 15, 30),
+    new BellPeriod(7, 15, 45, 16, 35),
+    new BellPeriod(8, 16, 40, 17, 30),
+    new BellPeriod(9, 18, 30, 19, 20),
+    new BellPeriod(10, 19, 25, 20, 15),
+    new BellPeriod(11, 20, 30, 21, 20),
+    new BellPeriod(12, 21, 25, 22, 15)
   ];
+}
+
+/** 哈工大教学日历学期里程碑信息（供导入页与我的页面同步校历）。 */
+export class HitCalendarInfo {
+  termCode: string = '';
+  startDateYmd: string = '';
+  totalWeeks: number = 18;
+  exactOfficial: boolean = false;
+  calendarLabel: string = '';
 }
 
 export class GradTerm {
@@ -232,10 +241,12 @@ export class GradPortalItem {
   }
 }
 
-/** v1.3.0 外观与课表视图偏好（纯本地存储）。 */
+/** 外观与课表视图偏好（纯本地存储）。 */
 export class GradAppearanceConfig {
   /** 'light' 白天模式 | 'dark' 夜间模式 */
   themeMode: string = 'light';
+  /** 是否启用液态玻璃沉浸光感（默认开启，兼顾纯净阅读对比度） */
+  liquidGlass: boolean = true;
   /** 'capsule' 胶囊玻璃 | 'classic' 经典网格 */
   timetableStyle: string = 'capsule';
   /** 'pastel' 柔和玻璃 | 'vivid' 经典饱和 */

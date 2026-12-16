@@ -1,6 +1,12 @@
 /**
- * GradTheme.ets — 工大研助手视觉主题：纯色白天/夜间模式、课程胶囊配色与课程进度计算。
+ * GradTheme.ets — 工大研助手视觉与动效主题：纯净液态玻璃（Liquid Glass + ImmersiveMaterial）、物理弹簧曲线与高对比课程胶囊色板。
+ *
+ * 设计要点（汲取 GitHub 开源液态玻璃组件库与 HarmonyOS NEXT API 26 ImmersiveMaterial 实践）：
+ *  - 底色保持克制高可读的白天/夜间基底 + 极柔和的顶栏环境柔光（绝不花哨抢字）；
+ *  - 卡片、悬浮胶囊、顶栏采用原生 uiMaterial.ImmersiveMaterial + backgroundEffect 实时模糊折射 + 1px 镜面斜向高光描边；
+ *  - 统一物理弹簧曲线（curves.springMotion）与原生回弹按压反馈（ClickEffectLevel.MIDDLE），实现丝滑跟手交互。
  */
+import { curves, uiMaterial } from '@kit.ArkUI';
 import { GradCourse } from '../model/GradModels';
 
 export const STATUS_BAR_KEY: string = 'grad_status_bar_vp';
@@ -51,20 +57,77 @@ export class GradTheme {
   static readonly DANGER: Resource = $r('app.color.grad_danger');
   static readonly DANGER_BG: Resource = $r('app.color.grad_danger_bg');
 
-  /** 液态玻璃材质参数：背景模糊半径 / 饱和度增强 / 亮度 */
-  static readonly GLASS_BLUR: number = 24;
-  static readonly GLASS_SATURATION: number = 1.85;
-  static readonly GLASS_BRIGHTNESS: number = 1.06;
-  /** 卡片玻璃着色（固定常量，避免在 @Styles 中读取组件状态） */
-  static readonly GLASS_TINT: string = '#1FFFFFFF';
-  static readonly GLASS_SHEET_TINT: string = '#59FFFFFF';
-  /** 玻璃高光描边：上/左亮，右/下暗，模拟光从左上方打到玻璃边缘 */
+  /** 液态玻璃材质参数：背景模糊半径 / 饱和度增强 / 亮度（白天与夜间自适应） */
+  static readonly GLASS_BLUR: number = 30;
+  static readonly GLASS_SATURATION: number = 1.65;
+  static readonly GLASS_BRIGHTNESS_LIGHT: number = 1.04;
+  static readonly GLASS_BRIGHTNESS_DARK: number = 0.92;
+  /** 白天/夜间高可读半透玻璃底色（既能透出滚动内容折射，又保证正文字体清晰锐利） */
+  static readonly GLASS_TINT: string = '#B8FFFFFF';
+  static readonly GLASS_TINT_DARK: string = '#AD171F2C';
+  static readonly GLASS_SHEET_TINT: string = '#D9FFFFFF';
+  static readonly GLASS_SHEET_TINT_DARK: string = '#DB161E2B';
+  /** 1px 镜面斜向高光描边：左上亮、右下柔，模拟光学玻璃边缘折射 */
   static readonly GLASS_EDGE_TOP: string = '#F2FFFFFF';
-  static readonly GLASS_EDGE_LEFT: string = '#99FFFFFF';
-  static readonly GLASS_EDGE_RIGHT: string = '#40FFFFFF';
-  static readonly GLASS_EDGE_BOTTOM: string = '#26FFFFFF';
-  /** 玻璃内部的二级胶囊/小块（玻璃上的玻璃） */
-  static readonly GLASS_INNER: string = '#26FFFFFF';
+  static readonly GLASS_EDGE_LEFT: string = '#B3FFFFFF';
+  static readonly GLASS_EDGE_RIGHT: string = '#4DFFFFFF';
+  static readonly GLASS_EDGE_BOTTOM: string = '#33FFFFFF';
+  static readonly GLASS_EDGE_TOP_DARK: string = '#47FFFFFF';
+  static readonly GLASS_EDGE_LEFT_DARK: string = '#2EFFFFFF';
+  static readonly GLASS_EDGE_RIGHT_DARK: string = '#17FFFFFF';
+  static readonly GLASS_EDGE_BOTTOM_DARK: string = '#12FFFFFF';
+  /** 玻璃内部的二级胶囊/小块（玻璃上的薄片玻璃） */
+  static readonly GLASS_INNER: string = '#7AFFFFFF';
+  static readonly GLASS_INNER_DARK: string = '#52253145';
+
+  /** 全局物理弹簧动效参数与按压回弹效果 */
+  static springFast(): ICurve {
+    return curves.springMotion(0.28, 0.82);
+  }
+
+  static springSmooth(): ICurve {
+    return curves.springMotion(0.36, 0.80);
+  }
+
+  static springGentle(): ICurve {
+    return curves.springMotion(0.45, 0.84);
+  }
+
+  static pressFeedback(): ClickEffect {
+    return { level: ClickEffectLevel.MIDDLE, scale: 0.965 };
+  }
+
+  static lightPressFeedback(): ClickEffect {
+    return { level: ClickEffectLevel.MIDDLE, scale: 0.94 };
+  }
+
+  /** 创建 HarmonyOS API 26 原生沉浸光感液态玻璃材质（自动按设备支持度优雅降级）。 */
+  static buildImmersiveMaterial(
+    style: uiMaterial.ImmersiveStyle,
+    interactive: boolean,
+    isDark: boolean = false,
+    enabled: boolean = true
+  ): uiMaterial.ImmersiveMaterial | undefined {
+    if (!enabled) {
+      return undefined;
+    }
+    try {
+      if (uiMaterial.isImmersiveMaterialSupported()) {
+        const tint: string = isDark ? '#24141C28' : '#26FFFFFF';
+        const light: string = isDark ? '#6693C5FD' : '#E6FFFFFF';
+        return new uiMaterial.ImmersiveMaterial({
+          style: style,
+          materialColor: tint,
+          colorInvert: false,
+          applyShadow: true,
+          interactive: interactive,
+          lightEffect: { color: light }
+        });
+      }
+    } catch (_) {
+    }
+    return undefined;
+  }
 
   /** 给 #RRGGBB 加透明度（alphaHex 如 'CC'）；已带透明度的 #AARRGGBB 会替换透明度。 */
   static withAlpha(hex: string, alphaHex: string): string {
