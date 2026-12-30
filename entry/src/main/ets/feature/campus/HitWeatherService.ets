@@ -46,11 +46,47 @@ export class ClassWeatherSummary {
   advice: string = '';
 }
 
-export class HitWeatherService {
-  private static cached: CampusWeatherForecast | undefined = undefined;
+export class WeatherCityPreset {
+  key: string;
+  label: string;
+  lat: number;
+  lng: number;
+  demoTempC: number;
 
-  static getCached(): CampusWeatherForecast | undefined {
-    return HitWeatherService.cached;
+  constructor(key: string, label: string, lat: number, lng: number, demoTempC: number) {
+    this.key = key;
+    this.label = label;
+    this.lat = lat;
+    this.lng = lng;
+    this.demoTempC = demoTempC;
+  }
+}
+
+export const WEATHER_CITY_PRESETS: WeatherCityPreset[] = [
+  new WeatherCityPreset('harbin', '哈尔滨校区', HitCampusMap.MAIN_CAMPUS_LAT, HitCampusMap.MAIN_CAMPUS_LNG, -9),
+  new WeatherCityPreset('zhengzhou', '郑州高研院', 34.7466, 113.6253, 4),
+  new WeatherCityPreset('chongqing', '重庆研究院', 29.6223, 106.5516, 11),
+  new WeatherCityPreset('suzhou', '苏州高研院', 31.2989, 120.5853, 8),
+  new WeatherCityPreset('beijing', '北京研究院', 39.9042, 116.4074, 1),
+  new WeatherCityPreset('shanghai', '上海基地', 31.2304, 121.4737, 9),
+  new WeatherCityPreset('shenzhen', '深圳基地', 22.5431, 114.0579, 19),
+  new WeatherCityPreset('weihai', '威海基地', 37.5131, 122.1204, 2)
+];
+
+export class HitWeatherService {
+  private static cacheByCity: Map<string, CampusWeatherForecast> = new Map<string, CampusWeatherForecast>();
+  private static lastCityKey: string = 'harbin';
+
+  static resolveCityPreset(cityKey: string): WeatherCityPreset {
+    const found: WeatherCityPreset | undefined = WEATHER_CITY_PRESETS.find(
+      (c: WeatherCityPreset): boolean => c.key === cityKey
+    );
+    return found ?? WEATHER_CITY_PRESETS[0];
+  }
+
+  static getCached(cityKey: string = ''): CampusWeatherForecast | undefined {
+    const key: string = cityKey.length > 0 ? cityKey : HitWeatherService.lastCityKey;
+    return HitWeatherService.cacheByCity.get(key);
   }
 
   /** 将 WMO weather_code 转为简明中文天气描述。 */
@@ -75,11 +111,12 @@ export class HitWeatherService {
     return '紫外线极强';
   }
 
-  /** 纯本地演示天气（绝不发网络请求）。 */
-  static createDemoForecast(nowMs: number = Date.now()): CampusWeatherForecast {
+  /** 纯本地演示天气（绝不发网络请求，自动按常驻城市合成气温）。 */
+  static createDemoForecast(nowMs: number = Date.now(), cityKey: string = 'harbin'): CampusWeatherForecast {
+    const preset: WeatherCityPreset = HitWeatherService.resolveCityPreset(cityKey);
     const f: CampusWeatherForecast = new CampusWeatherForecast();
-    f.campusName = '哈尔滨校区';
-    f.currentTempC = -9;
+    f.campusName = preset.label;
+    f.currentTempC = preset.demoTempC;
     f.currentWeatherCode = 0;
     f.currentDesc = '晴';
     f.fetchedAtMs = nowMs;
@@ -93,9 +130,8 @@ export class HitWeatherService {
       for (let h: number = 0; h < 24; h++) {
         const pt: HourlyWeatherPoint = new HourlyWeatherPoint();
         pt.hourKey = ymd + 'T' + h.toString().padStart(2, '0');
-        // 模拟哈尔滨冬季昼夜温差：午后 -6°C，晚间 -14°C
         const delta: number = Math.round(Math.cos((h - 14) / 24 * Math.PI * 2) * 4);
-        pt.tempC = -10 + delta;
+        pt.tempC = preset.demoTempC - 1 + delta;
         pt.precipProb = h >= 20 ? 10 : 0;
         pt.uvIndex = (h >= 10 && h <= 15) ? 2.1 : 0.2;
         pt.weatherCode = h >= 20 ? 2 : 0;
@@ -106,11 +142,12 @@ export class HitWeatherService {
   }
 
   /** 解析 Open-Meteo JSON 响应。 */
-  static parseOpenMeteoJson(rawJson: string, nowMs: number = Date.now()): CampusWeatherForecast | undefined {
+  static parseOpenMeteoJson(rawJson: string, nowMs: number = Date.now(),
+    campusName: string = '哈尔滨校区'): CampusWeatherForecast | undefined {
     try {
       const root: Record<string, Object> = JSON.parse(rawJson) as Record<string, Object>;
       const f: CampusWeatherForecast = new CampusWeatherForecast();
-      f.campusName = '哈尔滨校区';
+      f.campusName = campusName;
       f.fetchedAtMs = nowMs;
 
       const cur: Record<string, Object> | undefined = root['current'] as Record<string, Object> | undefined;
@@ -147,21 +184,24 @@ export class HitWeatherService {
     }
   }
 
-  /** 拉取哈工大本部校园天气（带 60 分钟缓存）。 */
-  static async fetchHarbinCampusWeather(demoMode: boolean = false,
+  /** 拉取指定校区/常驻基地城市天气（零定位权限，带按城市 60 分钟缓存）。 */
+  static async fetchCityWeather(cityKey: string = 'harbin', demoMode: boolean = false,
     forceRefresh: boolean = false): Promise<CampusWeatherForecast | undefined> {
+    const preset: WeatherCityPreset = HitWeatherService.resolveCityPreset(cityKey);
+    HitWeatherService.lastCityKey = preset.key;
     const now: number = Date.now();
     if (demoMode) {
-      const demo: CampusWeatherForecast = HitWeatherService.createDemoForecast(now);
-      HitWeatherService.cached = demo;
+      const demo: CampusWeatherForecast = HitWeatherService.createDemoForecast(now, preset.key);
+      HitWeatherService.cacheByCity.set(preset.key, demo);
       return demo;
     }
-    if (!forceRefresh && HitWeatherService.cached !== undefined && !HitWeatherService.cached.isDemo &&
-      (now - HitWeatherService.cached.fetchedAtMs) < CACHE_TTL_MS) {
-      return HitWeatherService.cached;
+    const existing: CampusWeatherForecast | undefined = HitWeatherService.cacheByCity.get(preset.key);
+    if (!forceRefresh && existing !== undefined && !existing.isDemo &&
+      (now - existing.fetchedAtMs) < CACHE_TTL_MS) {
+      return existing;
     }
     const url: string = 'https://api.open-meteo.com/v1/forecast?latitude=' +
-      HitCampusMap.MAIN_CAMPUS_LAT.toString() + '&longitude=' + HitCampusMap.MAIN_CAMPUS_LNG.toString() +
+      preset.lat.toString() + '&longitude=' + preset.lng.toString() +
       '&current=temperature_2m,weather_code&hourly=temperature_2m,precipitation_probability,uv_index,weather_code' +
       '&timezone=Asia%2FShanghai&forecast_days=2';
     let session: rcp.Session | undefined = undefined;
@@ -177,9 +217,10 @@ export class HitWeatherService {
       const req: rcp.Request = new rcp.Request(url, 'GET');
       const resp: rcp.Response = await session.fetch(req);
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        const parsed: CampusWeatherForecast | undefined = HitWeatherService.parseOpenMeteoJson(resp.toString() ?? '', now);
+        const parsed: CampusWeatherForecast | undefined =
+          HitWeatherService.parseOpenMeteoJson(resp.toString() ?? '', now, preset.label);
         if (parsed !== undefined) {
-          HitWeatherService.cached = parsed;
+          HitWeatherService.cacheByCity.set(preset.key, parsed);
           return parsed;
         }
       }
@@ -193,7 +234,13 @@ export class HitWeatherService {
         }
       }
     }
-    return HitWeatherService.cached;
+    return HitWeatherService.cacheByCity.get(preset.key);
+  }
+
+  /** 拉取哈工大本部校园天气（兼容旧调用）。 */
+  static async fetchHarbinCampusWeather(demoMode: boolean = false,
+    forceRefresh: boolean = false): Promise<CampusWeatherForecast | undefined> {
+    return HitWeatherService.fetchCityWeather('harbin', demoMode, forceRefresh);
   }
 
   /**

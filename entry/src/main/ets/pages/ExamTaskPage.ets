@@ -20,8 +20,10 @@ import { GradStorage } from '../common/store/GradStorage';
 import {
   GradTheme,
   NAV_BAR_KEY,
-  STATUS_BAR_KEY
+  STATUS_BAR_KEY,
+  SYSTEM_DARK_KEY
 } from '../common/theme/GradTheme';
+import { GradHaptics } from '../common/util/GradHaptics';
 import { HitBuildingInfo, HitCampusMap } from '../feature/campus/HitCampusMap';
 import { SmartScheduleDraft, SmartScheduleParser } from '../feature/campus/SmartScheduleParser';
 
@@ -36,6 +38,7 @@ const SMART_EXAMPLES: string[] = [
 struct ExamTaskPage {
   @StorageProp(STATUS_BAR_KEY) statusBarInset: number = 38;
   @StorageProp(NAV_BAR_KEY) navBarInset: number = 24;
+  @StorageProp(SYSTEM_DARK_KEY) systemIsDark: boolean = false;
 
   @State activeSegment: number = 0; // 0=科研待办, 1=考试安排
   @State tasks: GradTaskItem[] = [];
@@ -169,6 +172,10 @@ struct ExamTaskPage {
     }
   }
 
+  private isDarkTheme(): boolean {
+    return GradTheme.resolveIsDark(this.appearance.themeMode, this.systemIsDark);
+  }
+
   private async addTask(): Promise<void> {
     const title: string = this.newTaskTitle.trim();
     if (title.length === 0) {
@@ -186,6 +193,7 @@ struct ExamTaskPage {
     const next: GradTaskItem[] = [item, ...this.tasks];
     this.tasks = next;
     await GradStorage.getInstance().saveTasks(next);
+    GradHaptics.success();
     this.newTaskTitle = '';
     this.newTaskDue = '';
     this.newTaskNote = '';
@@ -196,6 +204,7 @@ struct ExamTaskPage {
   }
 
   private async toggleTask(id: string): Promise<void> {
+    GradHaptics.select();
     const next: GradTaskItem[] = this.tasks.map((t: GradTaskItem): GradTaskItem => {
       if (t.id === id) {
         t.completed = !t.completed;
@@ -207,8 +216,10 @@ struct ExamTaskPage {
   }
 
   private async deleteTask(id: string): Promise<void> {
+    GradHaptics.warning();
     this.tasks = this.tasks.filter((t: GradTaskItem): boolean => t.id !== id);
     await GradStorage.getInstance().saveTasks(this.tasks);
+    this.getUIContext().getPromptAction().showToast({ message: '已删除待办' });
   }
 
   private async addExam(): Promise<void> {
@@ -230,6 +241,7 @@ struct ExamTaskPage {
     const next: GradExamItem[] = [item, ...this.exams];
     this.exams = next;
     await GradStorage.getInstance().saveExams(next);
+    GradHaptics.success();
     this.newExamName = '';
     this.newExamDate = '';
     this.newExamTime = '';
@@ -242,9 +254,77 @@ struct ExamTaskPage {
     this.smartStatusTip = '';
   }
 
+  private confirmDeleteExam(exam: GradExamItem): void {
+    GradHaptics.warning();
+    this.getUIContext().showAlertDialog({
+      title: '删除考试安排',
+      message: '确定删除「' + exam.courseName + '」的考试记录吗？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: GradTheme.DANGER,
+        action: () => {
+          void this.deleteExam(exam.id);
+        }
+      }
+    });
+  }
+
   private async deleteExam(id: string): Promise<void> {
     this.exams = this.exams.filter((e: GradExamItem): boolean => e.id !== id);
     await GradStorage.getInstance().saveExams(this.exams);
+    this.getUIContext().getPromptAction().showToast({ message: '已删除考试记录' });
+  }
+
+  @Builder
+  private taskSwipeActions(task: GradTaskItem) {
+    Row({ space: 8 }) {
+      Button(task.completed ? '重开' : '完成')
+        .height('100%')
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Color.White)
+        .backgroundColor(GradTheme.SUCCESS)
+        .borderRadius(14)
+        .onClick(() => {
+          void this.toggleTask(task.id);
+        });
+      Button('删除')
+        .height('100%')
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Color.White)
+        .backgroundColor(GradTheme.DANGER)
+        .borderRadius(14)
+        .onClick(() => {
+          void this.deleteTask(task.id);
+        });
+    }
+    .padding({ left: 8 })
+    .height('100%');
+  }
+
+  @Builder
+  private examSwipeActions(exam: GradExamItem) {
+    Row() {
+      Button('删除')
+        .height('100%')
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Color.White)
+        .backgroundColor(GradTheme.DANGER)
+        .borderRadius(14)
+        .onClick(() => {
+          this.confirmDeleteExam(exam);
+        });
+    }
+    .padding({ left: 8 })
+    .height('100%');
   }
 
   build() {
@@ -266,7 +346,7 @@ struct ExamTaskPage {
           .height(36)
           .backgroundColor(GradTheme.SURFACE)
           .systemMaterial(GradTheme.buildImmersiveMaterial(
-            uiMaterial.ImmersiveStyle.ULTRA_THIN, true, this.appearance.themeMode === 'dark', this.appearance.liquidGlass
+            uiMaterial.ImmersiveStyle.ULTRA_THIN, true, this.isDarkTheme(), this.appearance.liquidGlass
           ))
           .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {
@@ -322,20 +402,26 @@ struct ExamTaskPage {
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 10 });
 
-        Scroll() {
-          Column({ space: 12 }) {
-            if (this.showSmartPanel) {
+        List({ space: 10 }) {
+          if (this.showSmartPanel) {
+            ListItem() {
               this.smartInputCard();
             }
+          }
 
-            if (this.activeSegment === 0) {
-              if (this.showAddTask) {
+          if (this.activeSegment === 0) {
+            if (this.showAddTask) {
+              ListItem() {
                 this.addTaskForm();
               }
-              if (this.tasks.length === 0) {
+            }
+            if (this.tasks.length === 0) {
+              ListItem() {
                 this.emptyActionCard('还没有待办事项', '支持直接粘贴导师/课程群消息，自动提取截止时间与地点');
-              } else {
-                ForEach(this.tasks, (task: GradTaskItem) => {
+              }
+            } else {
+              ForEach(this.tasks, (task: GradTaskItem) => {
+                ListItem() {
                   Row({ space: 12 }) {
                     Checkbox({ name: task.id })
                       .select(task.completed)
@@ -370,32 +456,38 @@ struct ExamTaskPage {
                     }
                     .layoutWeight(1)
                     .alignItems(HorizontalAlign.Start);
-
-                    Button('删除')
-                      .fontSize(12)
-                      .height(28)
-                      .fontColor(GradTheme.DANGER)
-                      .backgroundColor(Color.Transparent)
-                      .onClick(() => {
-                        void this.deleteTask(task.id);
-                      });
                   }
                   .width('100%')
                   .padding(14)
-          .backgroundColor(GradTheme.SURFACE)
-          .border({ width: 0.8, color: GradTheme.DIVIDER })
+                  .backgroundColor(GradTheme.SURFACE)
+                  .border({ width: 0.8, color: GradTheme.DIVIDER })
                   .borderRadius(16);
-                }, (task: GradTaskItem) => task.id + '_' + String(task.completed));
+                }
+                .swipeAction({ end: { builder: () => { this.taskSwipeActions(task); } } });
+              }, (task: GradTaskItem) => task.id + '_' + String(task.completed));
+              ListItem() {
+                Text('向左滑动条目可快捷完成或删除')
+                  .fontSize(11)
+                  .fontColor(GradTheme.TEXT_MUTED)
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .padding({ top: 4 });
               }
-            } else {
-              if (this.showAddExam) {
+            }
+          } else {
+            if (this.showAddExam) {
+              ListItem() {
                 this.addExamForm();
               }
+            }
 
-              if (this.exams.length === 0) {
+            if (this.exams.length === 0) {
+              ListItem() {
                 this.emptyActionCard('暂无登记考试', '可一键粘贴学院或课程群的考试通知，自动填入科目、考场与座位号');
-              } else {
-                ForEach(this.exams, (exam: GradExamItem) => {
+              }
+            } else {
+              ForEach(this.exams, (exam: GradExamItem) => {
+                ListItem() {
                   Row({ space: 12 }) {
                     Column({ space: 4 }) {
                       Text(exam.courseName)
@@ -418,44 +510,44 @@ struct ExamTaskPage {
                     .layoutWeight(1)
                     .alignItems(HorizontalAlign.Start);
 
-                    Column({ space: 4 }) {
-                      if (exam.location.length > 0 && HitCampusMap.matchBuilding(exam.location) !== undefined) {
-                        Text('📍 导航')
-                          .fontSize(11)
-                          .fontColor(GradTheme.PRIMARY)
-                          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                          .borderRadius(10)
-                          .backgroundColor(GradTheme.PRIMARY_SOFT)
-                          .onClick(() => {
-                            void this.navigateExamLocation(exam.location);
-                          });
-                      }
-                      Button('删除')
-                        .fontSize(12)
-                        .height(26)
-                        .fontColor(GradTheme.DANGER)
-                        .backgroundColor(Color.Transparent)
+                    if (exam.location.length > 0 && HitCampusMap.matchBuilding(exam.location) !== undefined) {
+                      Text('📍 导航')
+                        .fontSize(11)
+                        .fontColor(GradTheme.PRIMARY)
+                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                        .borderRadius(12)
+                        .backgroundColor(GradTheme.PRIMARY_SOFT)
+                        .clickEffect(GradTheme.lightPressFeedback())
                         .onClick(() => {
-                          void this.deleteExam(exam.id);
+                          GradHaptics.tick();
+                          void this.navigateExamLocation(exam.location);
                         });
                     }
-                    .alignItems(HorizontalAlign.End);
                   }
                   .width('100%')
                   .padding(14)
-          .backgroundColor(GradTheme.SURFACE)
-          .border({ width: 0.8, color: GradTheme.DIVIDER })
+                  .backgroundColor(GradTheme.SURFACE)
+                  .border({ width: 0.8, color: GradTheme.DIVIDER })
                   .borderRadius(16);
-                }, (exam: GradExamItem) => exam.id);
+                }
+                .swipeAction({ end: { builder: () => { this.examSwipeActions(exam); } } });
+              }, (exam: GradExamItem) => exam.id);
+              ListItem() {
+                Text('向左滑动考试条目可删除')
+                  .fontSize(11)
+                  .fontColor(GradTheme.TEXT_MUTED)
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .padding({ top: 4 });
               }
             }
-
-            Blank().height(this.navBarInset + 20);
           }
-          .padding({ left: 16, right: 16, top: 4 });
         }
         .width('100%')
         .layoutWeight(1)
+        .padding({ left: 16, right: 16 })
+        .contentStartOffset(4)
+        .contentEndOffset(this.navBarInset + 20)
         .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .scrollBar(BarState.Off);
       }
@@ -622,6 +714,9 @@ struct ExamTaskPage {
       .clickEffect(GradTheme.lightPressFeedback())
       .animation({ curve: GradTheme.springFast() })
       .onClick(() => {
+        if (this.activeSegment !== idx) {
+          GradHaptics.tick();
+        }
         this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
           this.activeSegment = idx;
         });

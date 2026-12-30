@@ -232,20 +232,22 @@ export class GradPortalItem {
   subtitle: string = '';
   url: string = '';
   group: string = '';
+  requiresVpn: boolean = false;
 
-  constructor(title: string, subtitle: string, url: string, group: string) {
+  constructor(title: string, subtitle: string, url: string, group: string, requiresVpn: boolean = false) {
     this.title = title;
     this.subtitle = subtitle;
     this.url = url;
     this.group = group;
+    this.requiresVpn = requiresVpn;
   }
 }
 
 /** 外观与课表视图偏好（纯本地存储）。 */
 export class GradAppearanceConfig {
-  /** 'light' 白天模式 | 'dark' 夜间模式 */
-  themeMode: string = 'light';
-  /** 是否启用液态玻璃沉浸光感（默认开启，兼顾纯净阅读对比度） */
+  /** 'system' 跟随系统（默认，遵循 Apple HIG Dark Mode 规范）| 'light' 白天模式 | 'dark' 夜间模式 */
+  themeMode: string = 'system';
+  /** 是否启用液态玻璃沉浸光感（严格作用于悬浮功能层：底栏、半模态与浮动胶囊） */
   liquidGlass: boolean = true;
   /** 'capsule' 胶囊玻璃 | 'classic' 经典网格 */
   timetableStyle: string = 'capsule';
@@ -255,4 +257,8 @@ export class GradAppearanceConfig {
   showTeacher: boolean = false;
   fadePastCourses: boolean = false;
   colorSeed: number = 0;
+  /** 研究生毕业学分目标（硕士默认 32，博士可自定义如 18） */
+  creditGoal: number = 32;
+  /** 本地自定义昵称（用于首页问候与好友课表分享） */
+  nickname: string = '';
 }

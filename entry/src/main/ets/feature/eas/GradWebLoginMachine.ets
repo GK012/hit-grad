@@ -114,8 +114,7 @@ export class GradWebLoginMachine {
     if (this.stage === GradLoginStage.GCOURSE_BRIDGE) {
       if (GradEasUrls.hostOf(url) === GradEasUrls.hostOf(GradEasUrls.GCOURSE_BASE)) {
         if (GradEasUrls.pathOf(url).includes('/to-welcome')) {
-          // /to-welcome 表示课程系统未拿到有效教学身份票据，不把无效 cookie 标为“双通道就绪”
-          this.completeLogin();
+          // /to-welcome?credential=... 可能是正在执行 SSO 票据交接的过渡页，等待后续跳转或超时兜底，不立刻丢弃桥接
           return;
         }
         await this.captureGcourseAndFinish(url);

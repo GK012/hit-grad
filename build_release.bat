@@ -19,9 +19,9 @@ set "PATH=%NODE_HOME%;%JAVA_HOME%\bin;%PATH%"
 
 cd /d "%~dp0"
 
-echo [1/2] 运行单元测试...
+echo [1/2] 运行全部单元测试...
 set "NODE_PATH=%DEVECO_HOME%\plugins\codelinter\node_modules"
-node --test scripts\grad-eas.test.cjs
+node --test scripts\grad-eas.test.cjs scripts\market-intel.test.cjs scripts\v130-features.test.cjs scripts\hita-port.test.cjs scripts\research-hub.test.cjs
 if errorlevel 1 (
     echo [错误] 单元测试失败，中止上架打包！
     pause

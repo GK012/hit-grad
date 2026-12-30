@@ -194,23 +194,14 @@ export class GradHttpClient {
   }
 
   /**
-   * 判断响应是否属于 gcourse 未认证欢迎页（/to-welcome，提示“SORRY 您当前没有参与研究生教学工作”）。
-   * 当 yjsgl 会话过期、跨站票据失效或未通过 yjsgl 正常桥接进入 gcourse 时会出现该页面。
+   * 判断响应是否属于 gcourse 未认证欢迎页（HTTP 200 且正文含“SORRY 您当前没有参与研究生教学工作”）。
+   * 注意：302 跳转到 /to-welcome?credential=... 是 yjsgl -> gcourse 的正常 SSO 票据交接，绝不能误判为失效！
    */
   static isGcourseNoAuthPage(resp: GradHttpResponse): boolean {
-    if (resp.statusCode >= 300 && resp.statusCode < 400) {
-      const loc: string = resp.location.trim().toLowerCase();
-      if (loc.includes('/to-welcome')) {
-        return true;
-      }
+    if (resp.statusCode !== 200) {
+      return false;
     }
-    if (resp.statusCode === 200) {
-      const body: string = resp.body;
-      if (body.includes('没有参与研究生教学工作') || body.includes('/to-welcome')) {
-        return true;
-      }
-    }
-    return false;
+    return resp.body.includes('没有参与研究生教学工作');
   }
 
   /**

@@ -53,6 +53,20 @@ export class GradGradeSummary {
   weightedGpa: number = 0;
 }
 
+export class GradCreditCategory {
+  name: string = '';
+  credits: number = 0;
+  courseCount: number = 0;
+  color: string = '#0A4DA2';
+
+  constructor(name: string, credits: number, courseCount: number, color: string) {
+    this.name = name;
+    this.credits = credits;
+    this.courseCount = courseCount;
+    this.color = color;
+  }
+}
+
 export class GradEasService {
   /**
    * 校验 yjsgl 会话并读取研究生学号(XH)与姓名(XM)。
@@ -340,10 +354,6 @@ export class GradEasService {
         if (GradHttpClient.isCasAuthExpired(resp)) {
           throw new GradEasError(GradEasErrorKind.GCOURSE_BRIDGE_NEEDED, '课程系统票据已过期，需通过网页桥接刷新');
         }
-        if (GradHttpClient.isGcourseNoAuthPage(resp)) {
-          throw new GradEasError(GradEasErrorKind.YJSGL_EXPIRED,
-            '课程系统返回未登录/无教学身份页（/to-welcome），请重新登录教务（若重登后仍提示则可能为教务系统夜间维护）');
-        }
       }
 
       // 到达目标页面
@@ -364,6 +374,15 @@ export class GradEasService {
           }
           throw new GradEasError(GradEasErrorKind.GCOURSE_BRIDGE_NEEDED, '未能自动跳转至研究生课程系统');
         }
+        if (GradHttpClient.isGcourseNoAuthPage(resp)) {
+          // 先核验 yjsgl 主会话是否仍有效：有效则走网页桥接刷新票据，仅当 yjsgl 真失效才报过期
+          const profileCheck: GradProfileInfo = await GradEasService.verifyYjsglProfile(session.yjsglCookies, 8000);
+          if (profileCheck.valid) {
+            throw new GradEasError(GradEasErrorKind.GCOURSE_BRIDGE_NEEDED, '课程系统需要通过网页通道刷新身份票据');
+          }
+          throw new GradEasError(GradEasErrorKind.YJSGL_EXPIRED,
+            '研究生系统会话已过期，请重新登录教务（若重登后仍提示则可能为教务系统夜间维护）');
+        }
         session.gcourseCookies = gcourseCookies;
         session.gcourseSyncedAtMs = Date.now();
         return resp.body;
@@ -373,10 +392,11 @@ export class GradEasService {
         break;
       }
 
-      const loc: string = resp.location.trim();
-      if (loc.length === 0 || /[\\\x00-\x20]/.test(loc)) {
+      const rawLoc: string = resp.location.trim();
+      if (rawLoc.length === 0 || /[\\\x00-\x20]/.test(rawLoc)) {
         break;
       }
+      const loc: string = GradEasUrls.secureBenbuVpnUrl(rawLoc);
       let nextUrl: string = '';
       if (loc.startsWith(GradEasUrls.GCOURSE_BASE + '/')) {
         currentBase = GradEasUrls.GCOURSE_BASE;
@@ -471,13 +491,23 @@ export class GradEasService {
 
   private static extractHtmlRedirect(html: string): string {
     const jsLoc: RegExpExecArray | null =
-      /(?:window\.)?location(?:\.href)?\s*=\s*["'](http:\/\/gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080\/[^"']+)["']/i.exec(html);
+      /(?:window\.)?location(?:\.href)?\s*=\s*["'](https?:\/\/gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080\/[^"']+)["']/i.exec(html);
     if (jsLoc !== null) {
-      return jsLoc[1];
+      return GradEasUrls.secureBenbuVpnUrl(jsLoc[1]);
+    }
+    const jsCall: RegExpExecArray | null =
+      /(?:location\.(?:replace|assign)|window\.open)\s*\(\s*["'](https?:\/\/gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080\/[^"']+)["']/i.exec(html);
+    if (jsCall !== null) {
+      return GradEasUrls.secureBenbuVpnUrl(jsCall[1]);
+    }
+    const formAction: RegExpExecArray | null =
+      /<form\b[^>]*action\s*=\s*["'](https?:\/\/gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080\/[^"']+)["']/i.exec(html);
+    if (formAction !== null) {
+      return GradEasUrls.secureBenbuVpnUrl(formAction[1]);
     }
     const meta: RegExpExecArray | null =
-      /<meta\b[^>]*content\s*=\s*["'][^"']*url\s*=\s*(http:\/\/gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080\/[^"';\s]+)/i.exec(html);
-    return meta !== null ? meta[1] : '';
+      /<meta\b[^>]*content\s*=\s*["'][^"']*url\s*=\s*(https?:\/\/gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080\/[^"';\s]+)/i.exec(html);
+    return meta !== null ? GradEasUrls.secureBenbuVpnUrl(meta[1]) : '';
   }
 
   // ==================== 学期解析 ====================
@@ -863,6 +893,36 @@ export class GradEasService {
       summary.weightedGpa = Math.round((weightedGpaSum / numericCredits) * 100) / 100;
     }
     return summary;
+  }
+
+  /** 按课程性质汇总分类已修学分（学位必修 / 专业选修 / 公共必修 / 科研环节等）。 */
+  static computeCreditBreakdown(items: GradGradeItem[]): GradCreditCategory[] {
+    const map: Map<string, GradCreditCategory> = new Map<string, GradCreditCategory>();
+    const palette: string[] = ['#0A4DA2', '#0F766E', '#6D28D9', '#B45309', '#0369A1', '#BE185D'];
+    const seen: Set<string> = new Set<string>();
+    for (let i: number = 0; i < items.length; i++) {
+      const item: GradGradeItem = items[i];
+      const dedupeKey: string = (item.courseCode.trim() || item.courseName.trim()) + '@' + item.termName.trim();
+      if (dedupeKey.length > 1 && seen.has(dedupeKey)) {
+        continue;
+      }
+      seen.add(dedupeKey);
+      const passed: boolean = item.numericScore >= 60 ||
+        (item.numericScore < 0 && item.scoreText.trim().length > 0 && !/不及格|不通过|缺考|作弊/.test(item.scoreText));
+      if (!passed || item.credit <= 0) {
+        continue;
+      }
+      const categoryName: string = item.courseProperty.trim().length > 0 ? item.courseProperty.trim() : '其他课程';
+      const existing: GradCreditCategory | undefined = map.get(categoryName);
+      if (existing !== undefined) {
+        existing.credits = Math.round((existing.credits + item.credit) * 10) / 10;
+        existing.courseCount++;
+      } else {
+        const color: string = palette[map.size % palette.length];
+        map.set(categoryName, new GradCreditCategory(categoryName, Math.round(item.credit * 10) / 10, 1, color));
+      }
+    }
+    return Array.from(map.values()).sort((a: GradCreditCategory, b: GradCreditCategory): number => b.credits - a.credits);
   }
 
   /** 哈工大常用 4.0 制换算参考 */

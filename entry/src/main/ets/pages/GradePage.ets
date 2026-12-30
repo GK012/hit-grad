@@ -3,11 +3,12 @@
  */
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
-import { GradGradeItem, GradGradeResult, GradSession } from '../common/model/GradModels';
+import { GradAppearanceConfig, GradGradeItem, GradGradeResult, GradSession } from '../common/model/GradModels';
 import { GradStorage } from '../common/store/GradStorage';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradTheme';
+import { GradHaptics } from '../common/util/GradHaptics';
 import { GradEasUrls } from '../feature/eas/GradEasConfig';
-import { GradEasError, GradEasErrorKind, GradEasService, GradGradeSummary } from '../feature/eas/GradEasService';
+import { GradCreditCategory, GradEasError, GradEasErrorKind, GradEasService, GradGradeSummary } from '../feature/eas/GradEasService';
 import { GradHttpClient } from '../feature/eas/GradHttpClient';
 
 @Entry
@@ -25,6 +26,12 @@ struct GradePage {
   @State gpaText: string = '--';
   @State creditsText: string = '0';
   @State coursesText: string = '0';
+  @State totalCreditsVal: number = 0;
+  @State creditGoal: number = 32;
+  @State creditCategories: GradCreditCategory[] = [];
+  @State showGoalEditor: boolean = false;
+  @State goalDraft: string = '32';
+  @State appearance: GradAppearanceConfig = new GradAppearanceConfig();
   @State loading: boolean = false;
   @State errorMsg: string = '';
   @State needRelogin: boolean = false;
@@ -77,6 +84,9 @@ struct GradePage {
     this.hasAppeared = true;
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
+    this.appearance = await GradStorage.getInstance().loadAppearance();
+    this.creditGoal = this.appearance.creditGoal;
+    this.goalDraft = this.creditGoal.toString();
     this.session = await GradStorage.getInstance().loadSession();
     const cached: GradGradeResult | undefined = await GradStorage.getInstance().loadGradesCache();
     if (cached !== undefined && cached.items.length > 0) {
@@ -101,16 +111,23 @@ struct GradePage {
 
   private async seedWebCookiesIfEmpty(session: GradSession): Promise<void> {
     try {
-      const existingYjsgl: string = await webview.WebCookieManager.fetchCookie(GradEasUrls.YJSGL_BASE + '/');
+      const existingYjsgl: string = await webview.WebCookieManager.fetchCookie(
+        GradEasUrls.YJSGL_BASE + GradEasUrls.YJSGL_PROFILE_PATH
+      );
       if (!existingYjsgl || existingYjsgl.trim().length === 0) {
         session.yjsglCookies.forEach((value: string, key: string) => {
           try {
-            webview.WebCookieManager.configCookieSync(GradEasUrls.YJSGL_BASE + '/', key + '=' + value + '; Path=/');
+            const cookiePath: string = key.toLowerCase() === 'jsessionid' ? '/yjsgl' : '/';
+            webview.WebCookieManager.configCookieSync(
+              GradEasUrls.YJSGL_BASE + '/', key + '=' + value + '; Path=' + cookiePath
+            );
           } catch (_) {
           }
         });
       }
-      const existingGcourse: string = await webview.WebCookieManager.fetchCookie(GradEasUrls.GCOURSE_BASE + '/');
+      const existingGcourse: string = await webview.WebCookieManager.fetchCookie(
+        GradEasUrls.GCOURSE_BASE + GradEasUrls.GCOURSE_GRADE_PAGE
+      );
       if ((!existingGcourse || existingGcourse.trim().length === 0) && session.gcourseCookies.size > 0) {
         session.gcourseCookies.forEach((value: string, key: string) => {
           try {
@@ -149,7 +166,24 @@ struct GradePage {
     this.avgText = summary.weightedAvg > 0 ? summary.weightedAvg.toFixed(2) : '--';
     this.gpaText = summary.weightedGpa > 0 ? summary.weightedGpa.toFixed(2) : '--';
     this.creditsText = summary.totalCredits.toString();
+    this.totalCreditsVal = summary.totalCredits;
     this.coursesText = summary.totalCourses.toString();
+    this.creditCategories = GradEasService.computeCreditBreakdown(this.allItems);
+  }
+
+  private async saveCreditGoal(target: number): Promise<void> {
+    if (!Number.isFinite(target) || target < 1 || target > 200) {
+      this.getUIContext().getPromptAction().showToast({ message: '请输入 1 至 200 之间的毕业学分目标' });
+      return;
+    }
+    const rounded: number = Math.round(target * 10) / 10;
+    this.creditGoal = rounded;
+    this.goalDraft = rounded.toString();
+    this.appearance.creditGoal = rounded;
+    await GradStorage.getInstance().saveAppearance(this.appearance);
+    this.showGoalEditor = false;
+    GradHaptics.select();
+    this.getUIContext().getPromptAction().showToast({ message: '已更新毕业学分目标为 ' + rounded.toString() + ' 学分' });
   }
 
   private async openWebBridge(initialHint: string): Promise<void> {
@@ -237,12 +271,35 @@ struct GradePage {
       return;
     }
     if (path.includes('/to-welcome')) {
-      this.needRelogin = true;
-      this.webHint = '课程系统返回“未参与研究生教学工作（/to-welcome）”，说明当前会话已失效或系统凌晨维护：请返回点击“重新登录教务”';
+      // /to-welcome?credential=... 可能是正常 SSO 过渡页；延时检测是否停留在“没有参与研究生教学工作”错误页
+      this.webHint = '正在完成课程系统身份票据交接…';
+      this.webProbe = setTimeout(() => {
+        void this.checkToWelcomeError(generation, attempt);
+      }, 900);
       return;
     }
     this.webHint = '已进入研究生系统，正在提取成绩表…';
     await this.probeGrades(session, generation, attempt, 0, false);
+  }
+
+  private async checkToWelcomeError(generation: number, attempt: number): Promise<void> {
+    if (generation !== this.webGeneration || attempt !== this.webAttempt || !this.webBridgeActive) {
+      return;
+    }
+    try {
+      const raw: string = await this.webCtrl.runJavaScript(
+        '(function(){ return document.body ? (document.body.innerText || "") : ""; })()'
+      );
+      if (raw.includes('没有参与研究生教学工作')) {
+        this.needRelogin = true;
+        this.webHint = '课程系统提示“没有参与研究生教学工作”：会话已过期或刚切换 HTTPS 通道，请点击下方「重新登录教务」刷新会话';
+        return;
+      }
+    } catch (_) {
+    }
+    if (this.session !== undefined) {
+      await this.probeGrades(this.session, generation, attempt, 0, false);
+    }
   }
 
   private async probeGrades(session: GradSession, generation: number, attempt: number,
@@ -380,9 +437,11 @@ struct GradePage {
         if (this.webBridgeActive) {
           Button('立即读取')
             .fontSize(13)
-            .height(32)
+            .height(34)
+            .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
+            .borderRadius(17)
             .onClick(() => {
               this.triggerManualRead();
             });
@@ -417,7 +476,7 @@ struct GradePage {
 
       if (this.webBridgeActive && this.session !== undefined) {
         Column() {
-          Column({ space: 4 }) {
+          Column({ space: 6 }) {
             Text(this.webHint)
               .fontSize(13)
               .fontColor(GradTheme.PRIMARY)
@@ -429,6 +488,41 @@ struct GradePage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%');
+            }
+            if (this.needRelogin) {
+              Row({ space: 8 }) {
+                Button('重新登录教务')
+                  .height(34)
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+                  .backgroundColor(GradTheme.PRIMARY_FILL)
+                  .borderRadius(10)
+                  .onClick(async () => {
+                    this.closeWebBridge();
+                    try {
+                      await webview.WebCookieManager.clearAllCookies();
+                    } catch (_) {
+                    }
+                    void this.getUIContext().getRouter().pushUrl({ url: 'pages/GradLoginPage' });
+                  });
+                Button('从研究生首页进入')
+                  .height(34)
+                  .fontSize(12.5)
+                  .fontColor(GradTheme.PRIMARY)
+                  .backgroundColor(GradTheme.SURFACE)
+                  .borderRadius(10)
+                  .onClick(() => {
+                    this.needRelogin = false;
+                    this.webHint = '已打开研究生系统首页，请点击菜单进入成绩查询后点右上角「立即读取」';
+                    try {
+                      this.webCtrl.loadUrl(GradEasUrls.YJSGL_INDEX);
+                    } catch (_) {
+                    }
+                  });
+              }
+              .width('100%')
+              .padding({ top: 2 });
             }
           }
           .width('100%')
@@ -458,10 +552,25 @@ struct GradePage {
               } catch (_) {
               }
             })
+            .onOverrideUrlLoading((request: WebResourceRequest): boolean => {
+              if (!request.isMainFrame()) {
+                return false;
+              }
+              const rawUrl: string = request.getRequestUrl();
+              const upgraded: string = GradEasUrls.secureBenbuVpnUrl(rawUrl);
+              if (upgraded !== rawUrl) {
+                try {
+                  this.webCtrl.loadUrl(upgraded);
+                  return true;
+                } catch (_) {
+                }
+              }
+              return false;
+            })
             .onWindowNew((event) => {
               if (event && event.targetUrl && event.targetUrl.length > 0) {
                 try {
-                  this.webCtrl.loadUrl(event.targetUrl);
+                  this.webCtrl.loadUrl(GradEasUrls.secureBenbuVpnUrl(event.targetUrl));
                 } catch (_) {
                 }
               }
@@ -524,8 +633,121 @@ struct GradePage {
             }
             .width('100%')
             .padding(18)
-            .backgroundColor(GradTheme.PRIMARY)
-            .borderRadius(16);
+            .backgroundColor(GradTheme.PRIMARY_FILL)
+            .borderRadius(18);
+
+            // 毕业学分进度与分类统计（支持硕士 32 / 博士 18 / 自定义目标）
+            Column({ space: 10 }) {
+              Row() {
+                Column({ space: 2 }) {
+                  Text('毕业学分进度')
+                    .fontSize(14.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(GradTheme.TEXT);
+                  Text('总已修 ' + GradEasService.computeGradeSummary(this.allItems).totalCredits.toString() +
+                    ' / 目标 ' + this.creditGoal.toString() + ' 学分')
+                    .fontSize(12)
+                    .fontColor(GradTheme.TEXT_SECONDARY);
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1);
+
+                Button('设置目标')
+                  .height(34)
+                  .padding({ left: 12, right: 12 })
+                  .fontSize(12.5)
+                  .fontColor(GradTheme.PRIMARY)
+                  .backgroundColor(GradTheme.PRIMARY_SOFT)
+                  .borderRadius(12)
+                  .onClick(() => {
+                    this.goalDraft = this.creditGoal.toString();
+                    this.showGoalEditor = !this.showGoalEditor;
+                  });
+              }
+              .width('100%');
+
+              Progress({
+                value: Math.min(this.creditGoal, GradEasService.computeGradeSummary(this.allItems).totalCredits),
+                total: Math.max(1, this.creditGoal),
+                type: ProgressType.Linear
+              })
+                .width('100%')
+                .height(8)
+                .color(GradTheme.PRIMARY)
+                .backgroundColor(GradTheme.SURFACE_ALT);
+
+              if (this.showGoalEditor) {
+                Column({ space: 8 }) {
+                  Row({ space: 8 }) {
+                    Button('硕士 32 学分')
+                      .height(34)
+                      .layoutWeight(1)
+                      .fontSize(12)
+                      .fontColor(this.creditGoal === 32 ? Color.White : GradTheme.PRIMARY)
+                      .backgroundColor(this.creditGoal === 32 ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
+                      .borderRadius(10)
+                      .onClick(() => { void this.saveCreditGoal(32); });
+                    Button('博士 18 学分')
+                      .height(34)
+                      .layoutWeight(1)
+                      .fontSize(12)
+                      .fontColor(this.creditGoal === 18 ? Color.White : GradTheme.PRIMARY)
+                      .backgroundColor(this.creditGoal === 18 ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
+                      .borderRadius(10)
+                      .onClick(() => { void this.saveCreditGoal(18); });
+                  }
+                  .width('100%');
+
+                  Row({ space: 8 }) {
+                    TextInput({ placeholder: '自定义毕业学分', text: this.goalDraft })
+                      .type(InputType.NUMBER_DECIMAL)
+                      .height(38)
+                      .layoutWeight(1)
+                      .backgroundColor(GradTheme.SURFACE_ALT)
+                      .borderRadius(10)
+                      .onChange((v: string) => { this.goalDraft = v; });
+                    Button('保存')
+                      .height(38)
+                      .padding({ left: 16, right: 16 })
+                      .fontSize(13)
+                      .fontColor(Color.White)
+                      .backgroundColor(GradTheme.PRIMARY_FILL)
+                      .borderRadius(10)
+                      .onClick(() => { void this.saveCreditGoal(Number(this.goalDraft)); });
+                  }
+                  .width('100%');
+                }
+                .width('100%')
+                .padding({ top: 4 });
+              }
+
+              if (this.creditCategories.length > 0) {
+                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+                  ForEach(this.creditCategories, (cat: GradCreditCategory) => {
+                    Row({ space: 6 }) {
+                      Blank()
+                        .width(8)
+                        .height(8)
+                        .borderRadius(4)
+                        .backgroundColor(cat.color);
+                      Text(cat.name + ' ' + cat.credits.toString() + ' 学分（' + cat.courseCount.toString() + ' 门）')
+                        .fontSize(12)
+                        .fontColor(GradTheme.TEXT);
+                    }
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(10)
+                    .backgroundColor(GradTheme.SURFACE_ALT);
+                  }, (cat: GradCreditCategory) => cat.name + '_' + cat.credits.toString());
+                }
+                .width('100%');
+              }
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor(GradTheme.SURFACE)
+            .borderRadius(16)
+            .border({ width: 0.6, color: GradTheme.DIVIDER })
+            .alignItems(HorizontalAlign.Start);
 
             // 学期筛选条
             if (this.termFilters.length > 1) {
@@ -533,11 +755,11 @@ struct GradePage {
                 Row({ space: 8 }) {
                   ForEach(this.termFilters, (label: string) => {
                     Text(label)
-                      .fontSize(12)
+                      .fontSize(12.5)
                       .fontColor(this.selectedFilter === label ? Color.White : GradTheme.TEXT_SECONDARY)
-                      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                       .borderRadius(16)
-                      .backgroundColor(this.selectedFilter === label ? GradTheme.PRIMARY : GradTheme.SURFACE)
+                      .backgroundColor(this.selectedFilter === label ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE)
                       .onClick(() => {
                         this.selectedFilter = label;
                         this.filterVisible();
@@ -561,19 +783,26 @@ struct GradePage {
                   if (this.needRelogin || this.session === undefined || !this.session.isLoggedIn()) {
                     Button('重新登录教务系统')
                       .fontSize(13)
-                      .height(34)
+                      .height(38)
+                      .fontWeight(FontWeight.Medium)
                       .fontColor(Color.White)
-                      .backgroundColor(GradTheme.PRIMARY)
-                      .onClick(() => {
-                        void this.getUIContext().getRouter().replaceUrl({ url: 'pages/GradLoginPage' });
+                      .backgroundColor(GradTheme.PRIMARY_FILL)
+                      .borderRadius(12)
+                      .onClick(async () => {
+                        try {
+                          await webview.WebCookieManager.clearAllCookies();
+                        } catch (_) {
+                        }
+                        void this.getUIContext().getRouter().pushUrl({ url: 'pages/GradLoginPage' });
                       });
                   }
                   if (this.session !== undefined && this.session.isLoggedIn() && !this.session.demoMode) {
                     Button('打开网页通道查看')
                       .fontSize(13)
-                      .height(34)
+                      .height(38)
                       .fontColor(GradTheme.PRIMARY)
                       .backgroundColor(GradTheme.SURFACE)
+                      .borderRadius(12)
                       .onClick(() => {
                         void this.openWebBridge('正在通过网页通道打开研究生成绩单…');
                       });
@@ -616,10 +845,11 @@ struct GradePage {
                 if (this.session !== undefined && this.session.isLoggedIn() && !this.session.demoMode) {
                   Button('使用网页通道同步成绩')
                     .fontSize(13)
-                    .height(36)
+                    .height(38)
+                    .fontWeight(FontWeight.Medium)
                     .fontColor(Color.White)
-                    .backgroundColor(GradTheme.PRIMARY)
-                    .borderRadius(10)
+                    .backgroundColor(GradTheme.PRIMARY_FILL)
+                    .borderRadius(12)
                     .margin({ top: 4 })
                     .onClick(() => {
                       void this.openWebBridge('正在通过网页通道读取研究生成绩…');
@@ -668,6 +898,8 @@ struct GradePage {
         }
         .width('100%')
         .layoutWeight(1)
+        .align(Alignment.Top)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .scrollBar(BarState.Off);
       }
     }

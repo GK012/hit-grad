@@ -7,7 +7,7 @@
 
 export class ComplianceConfig {
   static readonly APP_NAME: string = '工大研助手';
-  static readonly APP_VERSION: string = '1.3.3';
+  static readonly APP_VERSION: string = '1.4.0';
   static readonly BUNDLE_NAME: string = 'com.gongz.hitgrad';
   static readonly DEVELOPER_NAME: string = '个人开发者（GK012）';
   static readonly CONTACT_EMAIL: string = '272921321+GK012@users.noreply.github.com';
@@ -16,7 +16,7 @@ export class ComplianceConfig {
   /** 完成工信部移动互联网应用程序备案后填入，例如：黑ICP备XXXXXXXX号-1A */
   static readonly ICP_FILING_NUMBER: string = '待完成工信部 App 备案后填入';
   static readonly MIIT_BEIAN_URL: string = 'https://beian.miit.gov.cn/';
-  static readonly UPDATED_DATE: string = '2026-12-16';
+  static readonly UPDATED_DATE: string = '2026-12-30';
 }
 
 export class ComplianceSection {
@@ -46,18 +46,20 @@ export class ComplianceContent {
     new ComplianceSection(
       '二、我们如何收集与使用信息',
       '本应用遵循“最小必要、本地优先”原则，不向任何开发者自建服务器上传您的个人数据：\n' +
-      '• 教务认证会话：当您主动在应用内网页完成哈尔滨工业大学统一身份认证时，本应用仅在设备本地保存学校系统签发的 Cookie 与基本学号/姓名展示信息，用于后续直接向学校教务系统查询您本人的课表与已公布成绩。本应用不会读取、记录或上传您的统一认证密码。\n' +
-      '• 本地学习数据：您导入或手动创建的课表、科研待办、考试安排及离线成绩缓存均保存在设备本地 Preferences 存储中，仅归您本人掌控。\n' +
+      '• 教务与校园卡认证会话：当您主动在应用内网页完成哈尔滨工业大学统一身份认证时，本应用仅在设备本地保存学校系统签发的 Cookie 与基本学号/姓名展示信息，用于后续直接向学校系统查询您本人的课表、已公布成绩与校园卡余额/消费流水。本应用不会读取、记录或上传您的统一认证密码或任何支付密码。\n' +
+      '• 本地学习与科研台账数据：您的课表、科研待办、考试安排、校园卡本地账本、硕博培养进度、学术报告打卡、成果 DDL、实践记录及培养画像均保存在设备本地 Preferences 存储中，仅归您本人掌控。\n' +
+      '• 可选自带 AI 接口（BYOK）：如您主动填写第三方兼容大模型 API Key 并触发总结功能，仅在您点击时由设备直连您自行指定的模型服务商，开发者不经过、不存储您的密钥与请求内容。\n' +
       '• 演示体验模式：若您选择“本地演示数据体验”，全部数据均由本地合成，不产生任何网络请求，也不收集任何个人信息。'
     ),
     new ComplianceSection(
       '三、系统权限调用说明',
-      '• 网络访问（ohos.permission.INTERNET / GET_NETWORK_INFO）：仅在您主动触发教务登录、课表导入、成绩刷新或校内通知浏览时，用于直接访问学校官方站点。\n' +
-      '• 系统日历读写（ohos.permission.READ_CALENDAR / WRITE_CALENDAR）：非默认开启，仅在您主动点击“同步当前课表到手机系统日历”并授权后调用，用于写入课程日程并避免重复创建。拒绝该权限不影响课表查看等核心功能。'
+      '• 网络访问（ohos.permission.INTERNET / GET_NETWORK_INFO）：仅在您同意本隐私政策后，于您主动触发教务登录、课表导入、成绩/校园卡刷新、校内通知与公开教师主页浏览或天气查询时使用。\n' +
+      '• 系统日历读写（ohos.permission.READ_CALENDAR / WRITE_CALENDAR）：非默认开启，仅在您主动点击“同步至手机系统日历”或“写日历提醒”并授权后调用，用于写入课程与培养日程并避免重复创建。拒绝该权限不影响核心功能。\n' +
+      '• 无定位权限：校区/基地天气仅依据您手动选择的城市名称向公开气象接口查询，绝不申请或读取您的真实地理位置。'
     ),
     new ComplianceSection(
       '四、第三方 SDK 与数据共享',
-      '本应用不集成任何第三方统计、广告、推送或商业分析 SDK，不会向任何第三方出售、共享或披露您的个人信息。'
+      '本应用不集成任何第三方统计、广告、推送、支付或商业分析 SDK，不调用第三方支付跳转，不会向任何第三方出售、共享或披露您的个人信息。'
     ),
     new ComplianceSection(
       '五、您的权利（查询、删除与撤回同意）',

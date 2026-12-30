@@ -249,10 +249,25 @@ struct GradLoginPage {
             this.machine?.start();
           }
         })
+        .onOverrideUrlLoading((request: WebResourceRequest): boolean => {
+          if (!request.isMainFrame()) {
+            return false;
+          }
+          const rawUrl: string = request.getRequestUrl();
+          const upgraded: string = GradEasUrls.secureBenbuVpnUrl(rawUrl);
+          if (upgraded !== rawUrl) {
+            try {
+              this.webCtrl.loadUrl(upgraded);
+              return true;
+            } catch (_) {
+            }
+          }
+          return false;
+        })
         .onWindowNew((event) => {
           if (event && event.targetUrl && event.targetUrl.length > 0) {
             try {
-              this.webCtrl.loadUrl(event.targetUrl);
+              this.webCtrl.loadUrl(GradEasUrls.secureBenbuVpnUrl(event.targetUrl));
             } catch (_) {
             }
           }

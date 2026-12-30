@@ -202,8 +202,13 @@ test('GradTheme computes course progress ring, liquid glass material, and capsul
   assert.ok(cap.bgTop.startsWith('#'));
   assert.ok(cap.titleColor.startsWith('#'));
   const cfg = new GradAppearanceConfig();
-  assert.equal(cfg.themeMode, 'light');
+  assert.equal(cfg.themeMode, 'system');
   assert.equal(cfg.liquidGlass, true);
   assert.ok(GradTheme.buildImmersiveMaterial(1, true, false, true));
   assert.equal(GradTheme.buildImmersiveMaterial(1, true, false, false), undefined);
+  assert.equal(GradTheme.resolveIsDark('system', true), true);
+  assert.equal(GradTheme.resolveIsDark('system', false), false);
+  assert.equal(GradTheme.resolveIsDark('dark', false), true);
+  assert.equal(GradTheme.resolveIsDark('light', true), false);
+  assert.equal(GradTheme.themeModeLabel('system'), '跟随系统');
 });

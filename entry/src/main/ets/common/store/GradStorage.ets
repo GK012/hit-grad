@@ -20,6 +20,35 @@ import {
   MarketIntelItem,
   sanitizeEnabledSourceIds
 } from '../model/MarketModels';
+import {
+  BenbuSpendingSummary,
+  CardBalance,
+  CardSnapshot,
+  CardTransaction
+} from '../../feature/card/BenbuCardService';
+import {
+  FriendOccurrence,
+  FriendPeriod,
+  SavedFriendEntry,
+  SharedTimetable
+} from '../../feature/friends/GradFriendProtocol';
+import {
+  AcademicTalkItem,
+  CultivationMilestone,
+  GradBaseId,
+  GradProfileConfig,
+  GradTrackId,
+  MilestoneCheckItem,
+  MilestoneStatus,
+  OutputKind,
+  OutputStatus,
+  PracticeLogEntry,
+  ReimbursementItem,
+  ReimbursementStatus,
+  ResearchHubHelper,
+  ResearchHubState,
+  ResearchOutputItem
+} from '../../feature/research/ResearchHubModels';
 import { DATA_REVISION_KEY } from '../theme/GradTheme';
 
 const STORE_NAME: string = 'hit_grad_store';
@@ -36,6 +65,10 @@ const KEY_MARKET_META: string = 'grad_campus_meta_v2';
 const KEY_JOB_ITEMS: string = 'grad_job_items_v1';
 const KEY_JOB_META: string = 'grad_job_meta_v1';
 const KEY_APPEARANCE: string = 'grad_appearance_v1';
+const KEY_CARD_SNAPSHOT: string = 'grad_card_snapshot_v1';
+const KEY_FRIEND_ENTRIES: string = 'grad_friend_entries_v1';
+const KEY_PROFILE: string = 'grad_profile_v1';
+const KEY_RESEARCH_HUB: string = 'grad_research_hub_v1';
 
 interface KvPair {
   k: string;
@@ -623,7 +656,7 @@ export class GradStorage {
     try {
       const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
       const tm: string = String(rec['themeMode'] ?? '').trim();
-      if (tm === 'light' || tm === 'dark') cfg.themeMode = tm;
+      if (tm === 'system' || tm === 'light' || tm === 'dark') cfg.themeMode = tm;
       if (typeof rec['liquidGlass'] === 'boolean') cfg.liquidGlass = rec['liquidGlass'] === true;
       const st: string = String(rec['timetableStyle'] ?? '').trim();
       if (st === 'capsule' || st === 'classic') cfg.timetableStyle = st;
@@ -633,6 +666,13 @@ export class GradStorage {
       if (typeof rec['showTeacher'] === 'boolean') cfg.showTeacher = rec['showTeacher'] === true;
       if (typeof rec['fadePastCourses'] === 'boolean') cfg.fadePastCourses = rec['fadePastCourses'] === true;
       cfg.colorSeed = Number(rec['colorSeed'] ?? 0);
+      const goal: number = Number(rec['creditGoal'] ?? 32);
+      if (Number.isFinite(goal) && goal >= 1 && goal <= 200) {
+        cfg.creditGoal = Math.round(goal * 10) / 10;
+      }
+      if (typeof rec['nickname'] === 'string') {
+        cfg.nickname = String(rec['nickname']).trim().slice(0, 24);
+      }
       return cfg;
     } catch (_) {
       return cfg;
@@ -643,8 +683,297 @@ export class GradStorage {
     await this.writeString(KEY_APPEARANCE, JSON.stringify(cfg));
   }
 
+  // ==================== Campus Card Snapshot & Ledger ====================
+
+  async loadCardSnapshot(): Promise<CardSnapshot | undefined> {
+    const raw: string = await this.readString(KEY_CARD_SNAPSHOT);
+    if (raw.length === 0) {
+      return undefined;
+    }
+    try {
+      const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const snap: CardSnapshot = new CardSnapshot();
+      snap.studentId = String(rec['studentId'] ?? '');
+      snap.updatedAt = Number(rec['updatedAt'] ?? 0);
+      const bRec: Record<string, Object> | undefined = rec['balance'] as Record<string, Object> | undefined;
+      if (bRec !== undefined && bRec !== null) {
+        const bal: CardBalance = new CardBalance();
+        bal.amount = String(bRec['amount'] ?? '');
+        bal.status = String(bRec['status'] ?? '');
+        bal.updatedAt = Number(bRec['updatedAt'] ?? 0);
+        snap.balance = bal;
+      }
+      const sRec: Record<string, Object> | undefined = rec['spending'] as Record<string, Object> | undefined;
+      if (sRec !== undefined && sRec !== null) {
+        const sp: BenbuSpendingSummary = new BenbuSpendingSummary();
+        sp.count = Number(sRec['count'] ?? 0);
+        sp.skipped = Number(sRec['skipped'] ?? 0);
+        sp.total = String(sRec['total'] ?? '0.00');
+        sp.today = String(sRec['today'] ?? '0.00');
+        sp.yesterday = String(sRec['yesterday'] ?? '0.00');
+        sp.week = String(sRec['week'] ?? '0.00');
+        sp.month = String(sRec['month'] ?? '0.00');
+        if (Array.isArray(sRec['daily'])) {
+          sp.daily = (sRec['daily'] as Object[]).map((n: Object): number => Number(n ?? 0));
+        }
+        snap.spending = sp;
+      }
+      if (Array.isArray(rec['transactions'])) {
+        const tArr: Object[] = rec['transactions'] as Object[];
+        const list: CardTransaction[] = [];
+        for (let i: number = 0; i < tArr.length; i++) {
+          const tRec: Record<string, Object> = tArr[i] as Record<string, Object>;
+          const tx: CardTransaction = new CardTransaction();
+          tx.id = String(tRec['id'] ?? '');
+          tx.time = Number(tRec['time'] ?? 0);
+          tx.cents = Number(tRec['cents'] ?? 0);
+          tx.merchant = String(tRec['merchant'] ?? '');
+          tx.type = String(tRec['type'] ?? '');
+          if (tx.id.length > 0 && tx.time > 0) {
+            list.push(tx);
+          }
+        }
+        snap.transactions = list;
+      }
+      return snap;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  async saveCardSnapshot(snap: CardSnapshot): Promise<void> {
+    await this.writeString(KEY_CARD_SNAPSHOT, JSON.stringify(snap));
+  }
+
+  // ==================== Friend Timetables (HITA1) ====================
+
+  async loadFriendEntries(): Promise<SavedFriendEntry[]> {
+    const raw: string = await this.readString(KEY_FRIEND_ENTRIES);
+    if (raw.length === 0) {
+      return [];
+    }
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      const list: SavedFriendEntry[] = [];
+      for (let i: number = 0; i < arr.length; i++) {
+        const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+        const entry: SavedFriendEntry = new SavedFriendEntry();
+        entry.token = String(rec['token'] ?? '');
+        entry.nickname = String(rec['nickname'] ?? '');
+        entry.shareId = String(rec['shareId'] ?? '');
+        entry.importedAt = Number(rec['importedAt'] ?? 0);
+        const tRec: Record<string, Object> | undefined = rec['table'] as Record<string, Object> | undefined;
+        if (tRec !== undefined && tRec !== null) {
+          const tb: SharedTimetable = new SharedTimetable();
+          tb.shareId = String(tRec['shareId'] ?? entry.shareId);
+          tb.nickname = String(tRec['nickname'] ?? entry.nickname);
+          tb.mode = String(tRec['mode'] ?? 'busy');
+          tb.timetableName = String(tRec['timetableName'] ?? '课表');
+          tb.termName = String(tRec['termName'] ?? '学期');
+          tb.startMillis = Number(tRec['startMillis'] ?? 0);
+          tb.endMillis = Number(tRec['endMillis'] ?? 0);
+          tb.courses = GradStorage.decodeStringArray(tRec['courses']);
+          if (Array.isArray(tRec['periods'])) {
+            const pArr: Object[] = tRec['periods'] as Object[];
+            for (let pi: number = 0; pi < pArr.length; pi++) {
+              const pObj: Record<string, Object> = pArr[pi] as Record<string, Object>;
+              tb.periods.push(new FriendPeriod(Number(pObj['startMinute'] ?? 0), Number(pObj['endMinute'] ?? 0)));
+            }
+          }
+          if (Array.isArray(tRec['occurrences'])) {
+            const oArr: Object[] = tRec['occurrences'] as Object[];
+            for (let oi: number = 0; oi < oArr.length; oi++) {
+              const oObj: Record<string, Object> = oArr[oi] as Record<string, Object>;
+              tb.occurrences.push(new FriendOccurrence(
+                Number(oObj['startMillis'] ?? 0),
+                Number(oObj['endMillis'] ?? 0),
+                Number(oObj['courseIndex'] ?? -1),
+                String(oObj['place'] ?? '')
+              ));
+            }
+          }
+          entry.table = tb;
+        }
+        if (entry.shareId.length > 0) {
+          list.push(entry);
+        }
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async saveFriendEntries(entries: SavedFriendEntry[]): Promise<void> {
+    await this.writeString(KEY_FRIEND_ENTRIES, JSON.stringify(entries));
+  }
+
+  // ==================== Profile & Research Hub (PhD / NSEE / Base) ====================
+
+  async loadProfile(): Promise<GradProfileConfig> {
+    const raw: string = await this.readString(KEY_PROFILE);
+    const out: GradProfileConfig = new GradProfileConfig();
+    if (raw.length === 0) {
+      return out;
+    }
+    try {
+      const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const t: string = String(obj['track'] ?? 'master_academic');
+      if (t === 'master_academic' || t === 'master_prof' || t === 'phd_academic' ||
+        t === 'phd_nsee' || t === 'phd_direct') {
+        out.track = t as GradTrackId;
+      }
+      const b: string = String(obj['baseId'] ?? 'harbin');
+      if (b === 'harbin' || b === 'zhengzhou' || b === 'chongqing' ||
+        b === 'suzhou' || b === 'beijing' || b === 'enterprise') {
+        out.baseId = b as GradBaseId;
+      }
+      out.enterpriseCityKey = String(obj['enterpriseCityKey'] ?? 'beijing');
+      out.customBaseName = String(obj['customBaseName'] ?? '');
+      const tt: number = Number(obj['talkTarget'] ?? 10);
+      out.talkTarget = Number.isFinite(tt) && tt >= 1 && tt <= 100 ? Math.round(tt) : 10;
+      out.schoolAdvisor = String(obj['schoolAdvisor'] ?? '');
+      out.enterpriseAdvisor = String(obj['enterpriseAdvisor'] ?? '');
+      out.configured = obj['configured'] === true;
+    } catch (_) {
+    }
+    return out;
+  }
+
+  async saveProfile(profile: GradProfileConfig): Promise<void> {
+    await this.writeString(KEY_PROFILE, JSON.stringify(profile));
+  }
+
+  async loadResearchHub(trackFallback: GradTrackId = 'master_academic'): Promise<ResearchHubState> {
+    const raw: string = await this.readString(KEY_RESEARCH_HUB);
+    const state: ResearchHubState = new ResearchHubState();
+    if (raw.length === 0) {
+      return ResearchHubHelper.ensureInitialized(state, trackFallback);
+    }
+    try {
+      const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      state.initializedTrack = String(obj['initializedTrack'] ?? '');
+      if (Array.isArray(obj['milestones'])) {
+        const arr: Object[] = obj['milestones'] as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+          const m: CultivationMilestone = new CultivationMilestone();
+          m.id = String(rec['id'] ?? '');
+          m.title = String(rec['title'] ?? '');
+          m.stage = String(rec['stage'] ?? '');
+          const st: string = String(rec['status'] ?? 'todo');
+          m.status = (st === 'doing' || st === 'done') ? st as MilestoneStatus : 'todo';
+          m.targetDateYmd = String(rec['targetDateYmd'] ?? '');
+          m.note = String(rec['note'] ?? '');
+          m.templateLabel = String(rec['templateLabel'] ?? '');
+          m.templateUrl = String(rec['templateUrl'] ?? '');
+          m.linkedNoticeUrl = String(rec['linkedNoticeUrl'] ?? '');
+          m.checklist = [];
+          if (Array.isArray(rec['checklist'])) {
+            const cArr: Object[] = rec['checklist'] as Object[];
+            for (let j: number = 0; j < cArr.length; j++) {
+              const cRec: Record<string, Object> = cArr[j] as Record<string, Object>;
+              m.checklist.push(new MilestoneCheckItem(
+                String(cRec['text'] ?? ''),
+                cRec['done'] === true,
+                String(cRec['id'] ?? '')
+              ));
+            }
+          }
+          if (m.title.length > 0) {
+            state.milestones.push(m);
+          }
+        }
+      }
+      if (Array.isArray(obj['talks'])) {
+        const arr: Object[] = obj['talks'] as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+          const t: AcademicTalkItem = new AcademicTalkItem();
+          t.id = String(rec['id'] ?? '');
+          t.title = String(rec['title'] ?? '');
+          t.dateYmd = String(rec['dateYmd'] ?? '');
+          t.speaker = String(rec['speaker'] ?? '');
+          t.location = String(rec['location'] ?? '');
+          t.sourceUrl = String(rec['sourceUrl'] ?? '');
+          t.createdAt = Number(rec['createdAt'] ?? Date.now());
+          if (t.title.length > 0) {
+            state.talks.push(t);
+          }
+        }
+      }
+      if (Array.isArray(obj['outputs'])) {
+        const arr: Object[] = obj['outputs'] as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+          const o: ResearchOutputItem = new ResearchOutputItem();
+          o.id = String(rec['id'] ?? '');
+          const k: string = String(rec['kind'] ?? 'paper');
+          o.kind = (k === 'patent' || k === 'report' || k === 'prototype') ? k as OutputKind : 'paper';
+          o.title = String(rec['title'] ?? '');
+          o.venue = String(rec['venue'] ?? '');
+          o.rankTag = String(rec['rankTag'] ?? '');
+          const st: string = String(rec['status'] ?? 'writing');
+          o.status = (st === 'idea' || st === 'writing' || st === 'submitted' || st === 'rebuttal' || st === 'accepted')
+            ? st as OutputStatus : 'writing';
+          o.abstractDdlYmd = String(rec['abstractDdlYmd'] ?? '');
+          o.fullDdlYmd = String(rec['fullDdlYmd'] ?? '');
+          o.rebuttalDdlYmd = String(rec['rebuttalDdlYmd'] ?? '');
+          o.note = String(rec['note'] ?? '');
+          o.updatedAt = Number(rec['updatedAt'] ?? Date.now());
+          if (o.title.length > 0) {
+            state.outputs.push(o);
+          }
+        }
+      }
+      if (Array.isArray(obj['practiceLogs'])) {
+        const arr: Object[] = obj['practiceLogs'] as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+          const p: PracticeLogEntry = new PracticeLogEntry();
+          p.id = String(rec['id'] ?? '');
+          p.dateYmd = String(rec['dateYmd'] ?? '');
+          p.periodLabel = String(rec['periodLabel'] ?? '');
+          p.workDone = String(rec['workDone'] ?? '');
+          p.issues = String(rec['issues'] ?? '');
+          p.advisorFeedback = String(rec['advisorFeedback'] ?? '');
+          p.createdAt = Number(rec['createdAt'] ?? Date.now());
+          state.practiceLogs.push(p);
+        }
+      }
+      if (Array.isArray(obj['reimbursements'])) {
+        const arr: Object[] = obj['reimbursements'] as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+          const r: ReimbursementItem = new ReimbursementItem();
+          r.id = String(rec['id'] ?? '');
+          r.title = String(rec['title'] ?? '');
+          r.category = String(rec['category'] ?? '差旅');
+          r.amountYuan = Number(rec['amountYuan'] ?? 0);
+          const st: string = String(rec['status'] ?? 'pending');
+          r.status = (st === 'processing' || st === 'paid') ? st as ReimbursementStatus : 'pending';
+          r.dateYmd = String(rec['dateYmd'] ?? '');
+          r.voucherNo = String(rec['voucherNo'] ?? '');
+          r.note = String(rec['note'] ?? '');
+          if (r.title.length > 0) {
+            state.reimbursements.push(r);
+          }
+        }
+      }
+    } catch (_) {
+    }
+    return ResearchHubHelper.ensureInitialized(state, trackFallback);
+  }
+
+  async saveResearchHub(state: ResearchHubState): Promise<void> {
+    await this.writeString(KEY_RESEARCH_HUB, JSON.stringify(state));
+  }
+
   /**
-   * 导出本地课表、待办、考试与外观偏好为 JSON 备份文本。
+   * 导出本地课表、待办、考试、培养画像、科研台账与外观偏好为 JSON 备份文本。
    * 严格不包含任何教务 Cookie、学号或 BYOK API Key，避免隐私与凭据泄露。
    */
   async exportSafeBackupJson(): Promise<string> {
@@ -653,19 +982,23 @@ export class GradStorage {
     const tasks: GradTaskItem[] = await this.loadTasks();
     const exams: GradExamItem[] = await this.loadExams();
     const appearance: GradAppearanceConfig = await this.loadAppearance();
+    const profile: GradProfileConfig = await this.loadProfile();
+    const researchHub: ResearchHubState = await this.loadResearchHub(profile.track);
     const payload: Record<string, Object> = {
-      'schema': 'hit-grad-backup-v1',
+      'schema': 'hit-grad-backup-v2',
       'exportedAt': Date.now(),
       'activeTimetableId': activeId,
       'timetables': timetables,
       'tasks': tasks,
       'exams': exams,
-      'appearance': appearance
+      'appearance': appearance,
+      'profile': profile,
+      'researchHub': researchHub
     };
     return JSON.stringify(payload, null, 2);
   }
 
-  /** 从安全 JSON 备份文本恢复课表、待办、考试与外观设置，返回恢复摘要。 */
+  /** 从安全 JSON 备份文本恢复课表、待办、考试、画像、科研台账与外观设置，返回恢复摘要。 */
   async importSafeBackupJson(rawJson: string): Promise<string> {
     const trimmed: string = rawJson.trim();
     if (trimmed.length === 0) {
@@ -698,7 +1031,13 @@ export class GradStorage {
     if (obj['appearance'] !== undefined && obj['appearance'] !== null && typeof obj['appearance'] === 'object') {
       await this.writeString(KEY_APPEARANCE, JSON.stringify(obj['appearance']));
     }
-    return '已恢复 ' + ttCount.toString() + ' 份课表、' + taskCount.toString() + ' 条待办、' + examCount.toString() + ' 场考试';
+    if (obj['profile'] !== undefined && obj['profile'] !== null && typeof obj['profile'] === 'object') {
+      await this.writeString(KEY_PROFILE, JSON.stringify(obj['profile']));
+    }
+    if (obj['researchHub'] !== undefined && obj['researchHub'] !== null && typeof obj['researchHub'] === 'object') {
+      await this.writeString(KEY_RESEARCH_HUB, JSON.stringify(obj['researchHub']));
+    }
+    return '已恢复 ' + ttCount.toString() + ' 份课表、' + taskCount.toString() + ' 条待办、' + examCount.toString() + ' 场考试及科研台账';
   }
 
   private static decodeStringArray(raw: Object | undefined): string[] {

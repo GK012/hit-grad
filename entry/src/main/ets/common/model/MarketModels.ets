@@ -14,23 +14,38 @@ export class MarketCategoryMeta {
   shortLabel: string = '综合';
   accentColor: string = '#0A4DA2';
   softBgColor: string = '#EBF3FF';
+  darkAccentColor: string = '#93C5FD';
+  darkSoftBgColor: string = '#172B4D';
+  darkFillColor: string = '#2563EB';
 
-  constructor(code: string, label: string, shortLabel: string, accentColor: string, softBgColor: string) {
+  constructor(
+    code: string,
+    label: string,
+    shortLabel: string,
+    accentColor: string,
+    softBgColor: string,
+    darkAccentColor: string = '#93C5FD',
+    darkSoftBgColor: string = '#172B4D',
+    darkFillColor: string = '#2563EB'
+  ) {
     this.code = code;
     this.label = label;
     this.shortLabel = shortLabel;
     this.accentColor = accentColor;
     this.softBgColor = softBgColor;
+    this.darkAccentColor = darkAccentColor;
+    this.darkSoftBgColor = darkSoftBgColor;
+    this.darkFillColor = darkFillColor;
   }
 }
 
 export const MARKET_CATEGORIES: MarketCategoryMeta[] = [
-  new MarketCategoryMeta('urgent', '封楼/紧急', '紧急', '#DC2626', '#FEF2F2'),
-  new MarketCategoryMeta('grad', '硕博培养', '硕博', '#0A4DA2', '#EBF3FF'),
-  new MarketCategoryMeta('award', '奖助/学术', '奖助', '#059669', '#ECFDF5'),
-  new MarketCategoryMeta('college', '学院/院所', '学院', '#7C3AED', '#F5F3FF'),
-  new MarketCategoryMeta('campus', '校级综合', '校级', '#2563EB', '#EFF6FF'),
-  new MarketCategoryMeta('routine', '例行/值班', '例行', '#64748B', '#F1F5F9')
+  new MarketCategoryMeta('urgent', '封楼/紧急', '紧急', '#DC2626', '#FEF2F2', '#FCA5A5', '#3B181D', '#B91C1C'),
+  new MarketCategoryMeta('grad', '硕博培养', '硕博', '#0A4DA2', '#EBF3FF', '#93C5FD', '#172B4D', '#1D4ED8'),
+  new MarketCategoryMeta('award', '奖助/学术', '奖助', '#059669', '#ECFDF5', '#6EE7B7', '#11342B', '#047857'),
+  new MarketCategoryMeta('college', '学院/院所', '学院', '#7C3AED', '#F5F3FF', '#D8B4FE', '#2C1D4A', '#6D28D9'),
+  new MarketCategoryMeta('campus', '校级综合', '校级', '#2563EB', '#EFF6FF', '#93C5FD', '#1A2B45', '#2563EB'),
+  new MarketCategoryMeta('routine', '例行/值班', '例行', '#475569', '#F1F5F9', '#CBD5E1', '#222C3C', '#475569')
 ];
 
 /** 栏一（校内官方通知）主筛选分类（不含默认折叠的 routine，routine 由独立开关控制） */
@@ -334,12 +349,12 @@ export const BUILTIN_PUBLIC_SOURCES: PublicSourceDef[] = [
     'http://dag.hit.edu.cn/', 'campus', false, 'https://today.hit.edu.cn/taxonomy/term/78'),
   new PublicSourceDef('off_xxgk', '信息公开网', 'office', 'webplus_site',
     'http://xxgk.hit.edu.cn/', 'campus', false),
-  new PublicSourceDef('off_zz', '郑州高等研究院', 'office', 'today_taxonomy',
-    'https://today.hit.edu.cn/taxonomy/term/37771', 'college', false),
-  new PublicSourceDef('off_cq', '重庆高等研究院', 'office', 'today_taxonomy',
-    'https://today.hit.edu.cn/taxonomy/term/40409', 'college', false),
-  new PublicSourceDef('off_sz', '苏州高等研究院', 'office', 'today_taxonomy',
-    'https://today.hit.edu.cn/taxonomy/term/40571', 'college', false),
+  new PublicSourceDef('off_zz', '郑州高等研究院', 'office', 'webplus_site',
+    'https://zri.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/37771'),
+  new PublicSourceDef('off_cq', '重庆高等研究院', 'office', 'webplus_site',
+    'https://cri.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/40409'),
+  new PublicSourceDef('off_sz', '苏州高等研究院', 'office', 'webplus_site',
+    'https://sri.hit.edu.cn/', 'college', false, 'https://today.hit.edu.cn/taxonomy/term/40571'),
   new PublicSourceDef('off_bj', '北京研究院', 'office', 'today_taxonomy',
     'https://today.hit.edu.cn/taxonomy/term/40662', 'college', false),
   new PublicSourceDef('off_space', '空间环境与物质科学研究院', 'office', 'today_taxonomy',

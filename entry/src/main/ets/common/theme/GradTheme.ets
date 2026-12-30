@@ -12,6 +12,7 @@ import { GradCourse } from '../model/GradModels';
 export const STATUS_BAR_KEY: string = 'grad_status_bar_vp';
 export const NAV_BAR_KEY: string = 'grad_nav_bar_vp';
 export const DATA_REVISION_KEY: string = 'grad_data_revision';
+export const SYSTEM_DARK_KEY: string = 'grad_system_dark';
 
 export class CapsuleColorStyle {
   bgTop: string = '#E8DCFF';
@@ -44,6 +45,8 @@ export class GradTheme {
   static readonly SURFACE: Resource = $r('app.color.grad_surface');
   static readonly SURFACE_ALT: Resource = $r('app.color.grad_surface_alt');
   static readonly PRIMARY: Resource = $r('app.color.grad_primary');
+  /** 专用于主按钮/高亮胶囊白字背景：白天 #0A4DA2 (8.09:1)，夜间 #2563EB (4.93:1)，严格满足 WCAG AA >= 4.5:1 */
+  static readonly PRIMARY_FILL: Resource = $r('app.color.grad_primary_fill');
   static readonly PRIMARY_SOFT: Resource = $r('app.color.grad_primary_soft');
   static readonly ACCENT: Resource = $r('app.color.grad_accent');
   static readonly TEXT: Resource = $r('app.color.grad_text');
@@ -101,6 +104,50 @@ export class GradTheme {
     return { level: ClickEffectLevel.MIDDLE, scale: 0.94 };
   }
 
+  /** 解析当前生效的深浅色状态：支持 'system'（跟随系统）| 'light' | 'dark'。 */
+  static resolveIsDark(themeMode: string, systemIsDark: boolean): boolean {
+    if (themeMode === 'dark') {
+      return true;
+    }
+    if (themeMode === 'system') {
+      return systemIsDark;
+    }
+    return false;
+  }
+
+  static themeModeLabel(themeMode: string): string {
+    if (themeMode === 'dark') {
+      return '夜间模式';
+    }
+    if (themeMode === 'system') {
+      return '跟随系统';
+    }
+    return '白天模式';
+  }
+
+  /**
+   * API 23~26 安全版液态玻璃构建：避免低版本鸿蒙设备在调用点直接访问 uiMaterial.ImmersiveStyle 导致崩溃。
+   */
+  static safeImmersiveMaterial(
+    thick: boolean,
+    interactive: boolean,
+    isDark: boolean = false,
+    enabled: boolean = true
+  ): uiMaterial.ImmersiveMaterial | undefined {
+    if (!enabled) {
+      return undefined;
+    }
+    try {
+      if (uiMaterial.isImmersiveMaterialSupported()) {
+        const style: uiMaterial.ImmersiveStyle = thick ?
+          uiMaterial.ImmersiveStyle.THICK : uiMaterial.ImmersiveStyle.THIN;
+        return GradTheme.buildImmersiveMaterial(style, interactive, isDark, enabled);
+      }
+    } catch (_) {
+    }
+    return undefined;
+  }
+
   /** 创建 HarmonyOS API 26 原生沉浸光感液态玻璃材质（自动按设备支持度优雅降级）。 */
   static buildImmersiveMaterial(
     style: uiMaterial.ImmersiveStyle,
@@ -154,18 +201,32 @@ export class GradTheme {
     '#0E7490'  // 湖蓝
   ];
 
-  /** 胶囊玻璃柔和色板（半透明马卡龙磨砂，深墨色标题） */
+  /** 浅色模式课程胶囊色板（清爽柔和底色 + 高对比深墨字，全部 >= 7:1） */
   static readonly CAPSULE_PALETTE: CapsuleColorStyle[] = [
-    new CapsuleColorStyle('#D8D9FF', '#E6DBFF', '#A5B4FC', '#1E2A6B', '#4B558E', '#4F46E5'),
-    new CapsuleColorStyle('#CCE9FF', '#DCF4FF', '#93C5FD', '#0C3B6E', '#3B6691', '#0284C7'),
-    new CapsuleColorStyle('#EED6FF', '#F9DEFF', '#D8B4FE', '#4A1D6B', '#734B91', '#9333EA'),
-    new CapsuleColorStyle('#CCF5E7', '#DEF9F0', '#6EE7B7', '#064E3B', '#2E725E', '#059669'),
-    new CapsuleColorStyle('#FFE2CC', '#FFEEE0', '#FDBA74', '#7C2D12', '#9A5438', '#EA580C'),
-    new CapsuleColorStyle('#FFD6E7', '#FFE5F0', '#F9A8D4', '#831843', '#9D466A', '#DB2777'),
-    new CapsuleColorStyle('#DCF4C6', '#ECFAD9', '#A3E635', '#365314', '#567332', '#65A30D'),
-    new CapsuleColorStyle('#CCEBF0', '#DFF5F8', '#67E8F9', '#164E63', '#3D7184', '#0891B2'),
-    new CapsuleColorStyle('#FEF0C3', '#FFF6D8', '#FCD34D', '#78350F', '#965A2B', '#D97706'),
-    new CapsuleColorStyle('#E2E8F8', '#EEF2FF', '#94A3B8', '#1E293B', '#475569', '#334155')
+    new CapsuleColorStyle('#E0E7FF', '#EEF2FF', '#A5B4FC', '#1E2A6B', '#374178', '#4F46E5'),
+    new CapsuleColorStyle('#D7EEFF', '#E8F6FF', '#93C5FD', '#0C3B6E', '#25537D', '#0284C7'),
+    new CapsuleColorStyle('#F0DCFF', '#F7EBFF', '#D8B4FE', '#4A1D6B', '#603580', '#9333EA'),
+    new CapsuleColorStyle('#D2F5E8', '#E6FAF2', '#6EE7B7', '#064E3B', '#1F634F', '#059669'),
+    new CapsuleColorStyle('#FFE7D4', '#FFF2E8', '#FDBA74', '#7C2D12', '#8C4024', '#EA580C'),
+    new CapsuleColorStyle('#FFDCEB', '#FFECF4', '#F9A8D4', '#831843', '#8C2F57', '#DB2777'),
+    new CapsuleColorStyle('#E2F5CF', '#EFFAE2', '#A3E635', '#365314', '#4A6826', '#65A30D'),
+    new CapsuleColorStyle('#D4F0F5', '#E7F7FA', '#67E8F9', '#164E63', '#2B6275', '#0891B2'),
+    new CapsuleColorStyle('#FEF2CA', '#FFF8DF', '#FCD34D', '#78350F', '#87481B', '#D97706'),
+    new CapsuleColorStyle('#E5ECF6', '#F1F5F9', '#94A3B8', '#1E293B', '#3D4B5E', '#334155')
+  ];
+
+  /** 夜间模式课程胶囊色板（深邃宝石色调 + 高对比浅白标题 #F8FAFC >= 11:1 & 清晰副文 #CBD5E1 >= 7.5:1） */
+  static readonly CAPSULE_PALETTE_DARK: CapsuleColorStyle[] = [
+    new CapsuleColorStyle('#1E2A4A', '#19233E', '#4F6BD9', '#F8FAFC', '#CBD5E1', '#818CF8'),
+    new CapsuleColorStyle('#132E45', '#10263A', '#3888C9', '#F8FAFC', '#CBD5E1', '#38BDF8'),
+    new CapsuleColorStyle('#2E1E47', '#26183B', '#8B5CF6', '#F8FAFC', '#D8D4F0', '#C084FC'),
+    new CapsuleColorStyle('#12342C', '#0E2A24', '#2EA37B', '#F8FAFC', '#CBE5DC', '#34D399'),
+    new CapsuleColorStyle('#3C2418', '#311D13', '#D97336', '#F8FAFC', '#E6D0C3', '#FB923C'),
+    new CapsuleColorStyle('#3D1D30', '#321727', '#C94B84', '#F8FAFC', '#E8CCD9', '#F472B6'),
+    new CapsuleColorStyle('#233418', '#1C2A13', '#76A832', '#F8FAFC', '#D4E4C8', '#A3E635'),
+    new CapsuleColorStyle('#14333D', '#102A33', '#2F95AD', '#F8FAFC', '#C8E1E8', '#22D3EE'),
+    new CapsuleColorStyle('#3B2D14', '#302410', '#C99124', '#F8FAFC', '#E6DAC2', '#FBBF24'),
+    new CapsuleColorStyle('#222C3C', '#1C2432', '#5B6C85', '#F8FAFC', '#CBD5E1', '#94A3B8')
   ];
 
   static colorIndexFor(courseName: string, explicitIndex: number = -1, seed: number = 0): number {
@@ -184,9 +245,10 @@ export class GradTheme {
     return GradTheme.COURSE_PALETTE[GradTheme.colorIndexFor(courseName, colorIndex, seed)];
   }
 
-  static capsuleStyle(courseName: string, colorIndex: number = -1, seed: number = 0): CapsuleColorStyle {
+  static capsuleStyle(courseName: string, colorIndex: number = -1, seed: number = 0, isDark: boolean = false): CapsuleColorStyle {
     const idx: number = GradTheme.colorIndexFor(courseName, colorIndex, seed);
-    return GradTheme.CAPSULE_PALETTE[idx % GradTheme.CAPSULE_PALETTE.length];
+    const list: CapsuleColorStyle[] = isDark ? GradTheme.CAPSULE_PALETTE_DARK : GradTheme.CAPSULE_PALETTE;
+    return list[idx % list.length];
   }
 
   /** 计算课程当前授课进度（如第 13/16 次课）。 */

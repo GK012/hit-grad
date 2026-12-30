@@ -602,6 +602,19 @@ export class MarketIntelService {
     })();`;
   }
 
+  /** 供校内其他模块（如师资检索 AI 研报）复用统一的 BYOK OpenAI 兼容对话通道。 */
+  static async runCustomChatPrompt(systemPrompt: string, userPrompt: string,
+    config: MarketAiConfig, timeoutMs: number = 50000): Promise<string> {
+    if (!config.hasAiReady()) {
+      throw new MarketServiceError('请先在「校内 → 官网筛选与 AI 设置」中配置 API Key');
+    }
+    const reply: string = await MarketIntelService.callChatCompletions([
+      new AiChatMessage('system', systemPrompt),
+      new AiChatMessage('user', userPrompt)
+    ], config, timeoutMs);
+    return reply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  }
+
   private static async callChatCompletions(messages: AiChatMessage[], config: MarketAiConfig,
     timeoutMs: number): Promise<string> {
     const endpoint: string = MarketIntelService.normalizeChatEndpoint(config.baseUrl);

@@ -268,7 +268,7 @@ test('parseGradesHtml never mistakes 成绩学期 (2026秋季) for 成绩 and ha
   assert.equal(items[1].termName, '2026秋季');
   assert.equal(items[2].scoreText, '');
   assert.equal(items[2].numericScore, -1);
-  assert.equal(GradEasUrls.GCOURSE_CLASSROOM_PAGE, 'http://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080/yjsgl/outInterface/cdkb');
+  assert.equal(GradEasUrls.GCOURSE_CLASSROOM_PAGE, 'https://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080/yjsgl/outInterface/cdkb');
 });
 
 test('parseGradesHtml tolerates short rows, script tags, and detects explicit empty grade notice', () => {
@@ -294,6 +294,13 @@ test('isGcourseNoAuthPage and fetchTerms classify /to-welcome and stale yjsgl as
     location: '',
     setCookies: ''
   }), true);
+  // 302 -> /to-welcome?credential=... 是正常 SSO 票据交接，绝不可误判为失效
+  assert.equal(GradHttpClient.isGcourseNoAuthPage({
+    statusCode: 302,
+    body: '',
+    location: 'https://gcourse-hit-edu-cn.vpn.hit.edu.cn:1080/to-welcome?credential=abc123',
+    setCookies: ''
+  }), false);
   assert.equal(GradHttpClient.isCasAuthExpired({
     statusCode: 302,
     body: '',

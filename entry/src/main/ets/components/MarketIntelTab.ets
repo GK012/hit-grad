@@ -27,7 +27,16 @@ import {
   QUICK_SEARCH_PRESETS
 } from '../common/model/MarketModels';
 import { GradStorage } from '../common/store/GradStorage';
-import { DATA_REVISION_KEY, GradTheme, STATUS_BAR_KEY } from '../common/theme/GradTheme';
+import {
+  AcademicTalkItem,
+  CultivationMilestone,
+  generateHubId,
+  GradProfileConfig,
+  ResearchHubHelper,
+  ResearchHubState
+} from '../feature/research/ResearchHubModels';
+import { DATA_REVISION_KEY, GradTheme, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
+import { GradHaptics } from '../common/util/GradHaptics';
 import { MarketIntelService, MarketParseResult } from '../feature/market/MarketIntelService';
 import {
   ArticleTextResult,
@@ -36,10 +45,45 @@ import {
   RealtimeFetchReport
 } from '../feature/market/PublicFeedFetcher';
 
+/** 轻量通用 LazyForEach 数据源，为校内通知与就业列表提供原生 List 节点复用与 120Hz 流畅滚动。 */
+class BasicLazyDataSource<T> implements IDataSource {
+  private items: T[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): T {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx: number = this.listeners.indexOf(listener);
+    if (idx >= 0) {
+      this.listeners.splice(idx, 1);
+    }
+  }
+
+  replaceAll(next: T[]): void {
+    this.items = next.slice();
+    for (let i: number = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
+}
+
 @Component
 export struct MarketIntelTab {
   @StorageProp(STATUS_BAR_KEY) statusBarInset: number = 38;
   @StorageProp(DATA_REVISION_KEY) @Watch('onStorageChanged') dataRevision: number = 0;
+  @StorageProp(SYSTEM_DARK_KEY) systemIsDark: boolean = false;
 
   /** 0 = 校内通知 | 1 = 就业查询 */
   @State activeChannel: number = 0;
@@ -48,6 +92,8 @@ export struct MarketIntelTab {
 
   // 顶部跨站官方精准检索状态
   @State searchInput: string = '';
+  @State searchFocused: boolean = false;
+  @State isPullRefreshing: boolean = false;
   @State searchingOfficial: boolean = false;
   @State searchingAiAnswer: boolean = false;
   @State searchResult: OfficialSearchResult | undefined = undefined;
@@ -60,6 +106,7 @@ export struct MarketIntelTab {
   @State showRoutineOverride: boolean = false;
   @State fetchingNotices: boolean = false;
   @State summarizingNotices: boolean = false;
+  @State filteredNoticeCount: number = 0;
 
   // 栏二：就业查询
   @State jobItems: HitJobItem[] = [];
@@ -69,6 +116,7 @@ export struct MarketIntelTab {
   @State activeJobKeyword: string = '';
   @State fetchingJobs: boolean = false;
   @State summarizingJobs: boolean = false;
+  @State filteredJobCount: number = 0;
 
   // 状态提示
   @State statusTip: string = '';
@@ -87,12 +135,43 @@ export struct MarketIntelTab {
 
   private autoFetchedNotices: boolean = false;
   private autoFetchedJobs: boolean = false;
+  private noticeDataSource: BasicLazyDataSource<MarketIntelItem> = new BasicLazyDataSource<MarketIntelItem>();
+  private jobDataSource: BasicLazyDataSource<HitJobItem> = new BasicLazyDataSource<HitJobItem>();
+
+  private isDarkTheme(): boolean {
+    return GradTheme.resolveIsDark(this.appearance.themeMode, this.systemIsDark);
+  }
+
+  private syncFilteredSources(): void {
+    const notices: MarketIntelItem[] = this.filteredNotices();
+    this.filteredNoticeCount = notices.length;
+    this.noticeDataSource.replaceAll(notices);
+    const jobs: HitJobItem[] = this.filteredJobs();
+    this.filteredJobCount = jobs.length;
+    this.jobDataSource.replaceAll(jobs);
+  }
+
+  private async handlePullRefresh(): Promise<void> {
+    GradHaptics.select();
+    try {
+      if (this.searchResult !== undefined && this.searchInput.trim().length > 0) {
+        await this.runOfficialSearch(this.searchInput);
+      } else if (this.activeChannel === 0) {
+        await this.refreshOfficialNotices(false);
+      } else {
+        await this.refreshHitJobs(false);
+      }
+    } finally {
+      this.isPullRefreshing = false;
+    }
+  }
 
   async aboutToAppear(): Promise<void> {
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     await this.loadAllFromStorage();
-    if (this.noticeItems.length === 0 && !this.autoFetchedNotices) {
+    const accepted: boolean = await GradStorage.getInstance().hasAcceptedPrivacy();
+    if (accepted && this.noticeItems.length === 0 && !this.autoFetchedNotices) {
       this.autoFetchedNotices = true;
       void this.refreshOfficialNotices(true);
     }
@@ -110,6 +189,7 @@ export struct MarketIntelTab {
     this.jobItems = await store.loadJobItems();
     this.jobMeta = await store.loadJobMeta();
     this.appearance = await store.loadAppearance();
+    this.syncFilteredSources();
   }
 
   private showToast(msg: string): void {
@@ -161,6 +241,7 @@ export struct MarketIntelTab {
       await GradStorage.getInstance().saveMarketMeta(meta);
       this.noticeItems = merged;
       this.noticeMeta = meta;
+      this.syncFilteredSources();
       const tip: string = '已更新 ' + report.items.length.toString() + ' 条官方通知（' +
         report.succeededSources.length.toString() + ' 个官网直连' +
         (report.routineCount > 0 ? '，自动折叠例行水贴 ' + report.routineCount.toString() + ' 条' : '') + '）';
@@ -205,6 +286,7 @@ export struct MarketIntelTab {
       await GradStorage.getInstance().saveMarketMeta(meta);
       this.noticeItems = merged;
       this.noticeMeta = meta;
+      this.syncFilteredSources();
       this.setStatus('已完成官方正文提炼（共精编 ' + parsed.items.length.toString() + ' 条重点通知）');
       this.showToast('硕博要事简报已更新');
     } catch (e) {
@@ -391,6 +473,7 @@ export struct MarketIntelTab {
       await GradStorage.getInstance().saveJobMeta(meta);
       this.jobItems = report.items;
       this.jobMeta = meta;
+      this.syncFilteredSources();
 
       this.setStatus('已更新 ' + report.items.length.toString() + ' 条哈工大官方就业信息' +
         (kws.length > 0 ? ('（关键词：' + kws.join(' / ') + '）') : ''));
@@ -407,12 +490,14 @@ export struct MarketIntelTab {
 
   private async runJobKeywordQuery(): Promise<void> {
     this.activeJobKeyword = this.jobSearchDraft.trim();
+    this.syncFilteredSources();
     await this.refreshHitJobs(false);
   }
 
   private async clearJobKeywordQuery(): Promise<void> {
     this.jobSearchDraft = '';
     this.activeJobKeyword = '';
+    this.syncFilteredSources();
     await this.refreshHitJobs(false);
   }
 
@@ -458,6 +543,7 @@ export struct MarketIntelTab {
   // ==================== 筛选与收藏辅助 ====================
 
   private async toggleNoticeFavorite(itemId: string): Promise<void> {
+    GradHaptics.tick();
     const next: MarketIntelItem[] = this.noticeItems.map((it: MarketIntelItem): MarketIntelItem => {
       if (it.id === itemId) {
         it.favorite = !it.favorite;
@@ -465,10 +551,12 @@ export struct MarketIntelTab {
       return it;
     });
     this.noticeItems = next;
+    this.syncFilteredSources();
     await GradStorage.getInstance().saveMarketItems(next);
   }
 
   private async toggleJobFavorite(jobId: string): Promise<void> {
+    GradHaptics.tick();
     const next: HitJobItem[] = this.jobItems.map((j: HitJobItem): HitJobItem => {
       if (j.id === jobId) {
         j.favorite = !j.favorite;
@@ -476,6 +564,7 @@ export struct MarketIntelTab {
       return j;
     });
     this.jobItems = next;
+    this.syncFilteredSources();
     await GradStorage.getInstance().saveJobItems(next);
   }
 
@@ -587,27 +676,89 @@ export struct MarketIntelTab {
             .lineHeight(16)
             .fontColor(this.statusIsError ? GradTheme.DANGER : GradTheme.PRIMARY)
             .width('100%')
-            .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+            .padding({ left: 16, right: 16, top: 5, bottom: 5 })
             .backgroundColor(this.statusIsError ? GradTheme.DANGER_BG : GradTheme.PRIMARY_SOFT);
         }
 
-        // 主内容滚动区
-        Scroll() {
-          Column({ space: 12 }) {
+        // 鸿蒙原生下拉刷新 + 节点复用 List（120Hz 顺滑滚动）
+        Refresh({ refreshing: $$this.isPullRefreshing }) {
+          List({ space: 10 }) {
             if (this.searchResult !== undefined) {
-              this.searchResultView(this.searchResult);
+              ListItem() {
+                this.searchResultView(this.searchResult);
+              }
             } else if (this.activeChannel === 0) {
-              this.campusNoticeColumnView();
+              ListItem() {
+                this.campusNoticeHeaderBlock();
+              }
+              if (this.filteredNoticeCount === 0) {
+                ListItem() {
+                  Column({ space: 8 }) {
+                    Text(this.fetchingNotices ? '正在同步哈工大官方网站通知...' : '当前筛选条件下暂无官方通知')
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(GradTheme.TEXT);
+                    Text('下拉即可刷新，或前往“官网筛选”勾选所在学院。')
+                      .fontSize(12)
+                      .fontColor(GradTheme.TEXT_MUTED)
+                      .textAlign(TextAlign.Center);
+                  }
+                  .width('100%')
+                  .padding(24)
+                  .backgroundColor(GradTheme.SURFACE)
+                  .borderRadius(14);
+                }
+              } else {
+                LazyForEach(this.noticeDataSource, (item: MarketIntelItem) => {
+                  ListItem() {
+                    this.noticeCard(item);
+                  }
+                }, (item: MarketIntelItem) => item.id + '_' + (item.favorite ? '1' : '0') + '_' + (item.aiSummarized ? 'a' : 'r'));
+              }
             } else {
-              this.hitJobsColumnView();
+              ListItem() {
+                this.hitJobsHeaderBlock();
+              }
+              if (this.filteredJobCount === 0) {
+                ListItem() {
+                  Column({ space: 8 }) {
+                    Text(this.fetchingJobs ? '正在直连哈工大就业信息网...' : '当前条件下暂无就业信息')
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(GradTheme.TEXT);
+                    Text('下拉即可刷新，或清空关键词查看全校最新招聘与宣讲。')
+                      .fontSize(12)
+                      .fontColor(GradTheme.TEXT_MUTED);
+                  }
+                  .width('100%')
+                  .padding(24)
+                  .backgroundColor(GradTheme.SURFACE)
+                  .borderRadius(14);
+                }
+              } else {
+                LazyForEach(this.jobDataSource, (job: HitJobItem) => {
+                  ListItem() {
+                    this.jobCard(job);
+                  }
+                }, (job: HitJobItem) => job.id + '_' + (job.favorite ? '1' : '0') + '_' + job.matchedMajors.join(','));
+              }
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 10, bottom: 26 });
+          .height('100%')
+          .cachedCount(6)
+          .contentStartOffset(8)
+          .contentEndOffset(26)
+          .padding({ left: 16, right: 16 })
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+          .scrollBar(BarState.Off);
         }
+        .pullToRefresh(true)
+        .onRefreshing(() => {
+          void this.handlePullRefresh();
+        })
         .layoutWeight(1)
-        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-        .scrollBar(BarState.Off);
+        .width('100%');
       }
       .width('100%')
       .height('100%')
@@ -625,8 +776,8 @@ export struct MarketIntelTab {
           preferType: SheetType.BOTTOM,
           enableFloatingDragBar: true,
           maskColor: '#33000000',
-          systemMaterial: GradTheme.buildImmersiveMaterial(
-            uiMaterial.ImmersiveStyle.THICK, true, this.appearance.themeMode === 'dark', this.appearance.liquidGlass
+          systemMaterial: GradTheme.safeImmersiveMaterial(
+            true, true, this.isDarkTheme(), this.appearance.liquidGlass
           ),
           onDisappear: () => {
             this.showDetailModal = false;
@@ -640,60 +791,49 @@ export struct MarketIntelTab {
   @Builder
   private topHeader() {
     Row({ space: 8 }) {
-      Column({ space: 2 }) {
-        Text('工大校内 · 官方直连')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(GradTheme.TEXT);
-        Text('已选 ' + this.config.enabledSourceIds.length.toString() + '/' +
-          BUILTIN_PUBLIC_SOURCES.length.toString() + ' 官网 · ' +
-          (this.config.hasAiReady() ? ('AI 原文精读已就绪 (' + this.config.model + ')') : '纯官方模式（无需 API Key）'))
-          .fontSize(11)
-          .fontColor(GradTheme.TEXT_MUTED)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis });
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1);
+      Text('校内')
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(GradTheme.TEXT);
+      Text(this.config.enabledSourceIds.length.toString() + ' 官网' +
+        (this.config.hasAiReady() ? ' · AI 精读' : ' · 下拉刷新'))
+        .fontSize(11)
+        .fontColor(GradTheme.TEXT_MUTED)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1);
+
+      Button('查人员')
+        .height(34)
+        .padding({ left: 11, right: 11 })
+        .fontSize(12.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(GradTheme.TEXT_SECONDARY)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .borderRadius(17)
+        .clickEffect(GradTheme.lightPressFeedback())
+        .onClick(() => {
+          GradHaptics.tick();
+          this.openPage('pages/PeopleSearchPage');
+        });
 
       Button('官网筛选')
-        .height(32)
-        .padding({ left: 10, right: 10 })
-        .fontSize(12)
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .fontSize(12.5)
         .fontWeight(FontWeight.Medium)
         .fontColor(GradTheme.PRIMARY)
         .backgroundColor(GradTheme.PRIMARY_SOFT)
-        .borderRadius(10)
-        .onClick(() => this.openPage('pages/MarketSettingsPage'));
-
-      Button(this.activeChannel === 0
-        ? (this.fetchingNotices ? '同步中' : '刷新')
-        : (this.fetchingJobs ? '同步中' : '刷新'))
-        .height(32)
-        .padding({ left: 12, right: 12 })
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Color.White)
-        .backgroundColor(GradTheme.PRIMARY)
-        .borderRadius(10)
-        .enabled(!(this.fetchingNotices || this.fetchingJobs))
+        .borderRadius(17)
+        .clickEffect(GradTheme.lightPressFeedback())
         .onClick(() => {
-          if (this.activeChannel === 0) {
-            void this.refreshOfficialNotices(false);
-          } else {
-            void this.refreshHitJobs(false);
-          }
+          GradHaptics.tick();
+          this.openPage('pages/MarketSettingsPage');
         });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 8 })
-    .backgroundColor(this.appearance.liquidGlass ? Color.Transparent : GradTheme.SURFACE)
-    .backgroundEffect(this.appearance.liquidGlass ? {
-      radius: GradTheme.GLASS_BLUR,
-      saturation: GradTheme.GLASS_SATURATION,
-      brightness: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_BRIGHTNESS_DARK : GradTheme.GLASS_BRIGHTNESS_LIGHT,
-      color: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_TINT_DARK : GradTheme.GLASS_TINT
-    } : undefined);
+    .padding({ left: 16, right: 16, top: this.statusBarInset + 6, bottom: 6 })
+    .backgroundColor(GradTheme.BG);
   }
 
   @Builder
@@ -702,18 +842,28 @@ export struct MarketIntelTab {
       Row({ space: 8 }) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(16)
+            .fontSize(15)
             .fontColor([GradTheme.TEXT_MUTED]);
 
           TextInput({
             text: this.searchInput,
-            placeholder: '搜全校官网：正心楼封楼 / 博士答辩 / 校招宣讲...'
+            placeholder: '搜全校官网：正心楼封楼 / 博士答辩 / 校招...'
           })
             .layoutWeight(1)
-            .height(38)
+            .height(36)
             .fontSize(13)
             .backgroundColor(Color.Transparent)
             .padding({ left: 2, right: 4 })
+            .onFocus(() => {
+              this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+                this.searchFocused = true;
+              });
+            })
+            .onBlur(() => {
+              this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+                this.searchFocused = false;
+              });
+            })
             .onChange((v: string) => {
               this.searchInput = v;
               if (v.trim().length === 0 && this.searchResult !== undefined) {
@@ -721,6 +871,7 @@ export struct MarketIntelTab {
               }
             })
             .onSubmit(() => {
+              this.searchFocused = false;
               void this.runOfficialSearch();
             });
 
@@ -733,82 +884,90 @@ export struct MarketIntelTab {
           }
         }
         .layoutWeight(1)
-        .height(38)
-        .padding({ left: 10, right: 6 })
-        .backgroundColor(GradTheme.SURFACE_ALT)
+        .height(40)
+        .padding({ left: 12, right: 8 })
+        .backgroundColor(GradTheme.SURFACE)
+        .border({ width: 0.6, color: GradTheme.DIVIDER })
         .borderRadius(12);
 
-        Button(this.searchingOfficial ? '检索中' : (this.config.hasAiReady() && this.config.enableAiSearch ? 'AI 查原文' : '官方检索'))
-          .height(38)
-          .padding({ left: 12, right: 12 })
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
-          .borderRadius(12)
-          .enabled(!this.searchingOfficial)
-          .onClick(() => {
-            void this.runOfficialSearch();
-          });
-      }
-      .width('100%');
-
-      // 高频一键校内检索胶囊
-      Scroll() {
-        Row({ space: 6 }) {
-          ForEach(QUICK_SEARCH_PRESETS, (preset: string) => {
-            Text(preset)
-              .fontSize(11)
-              .fontColor(this.searchInput === preset ? Color.White : GradTheme.TEXT_SECONDARY)
-              .backgroundColor(this.searchInput === preset ? GradTheme.PRIMARY : GradTheme.SURFACE_ALT)
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-              .borderRadius(999)
-              .onClick(() => {
-                void this.runOfficialSearch(preset);
-              });
-          }, (preset: string) => preset);
+        if (this.searchInput.trim().length > 0 || this.searchFocused || this.searchingOfficial) {
+          Button(this.searchingOfficial ? '检索中' : (this.config.hasAiReady() && this.config.enableAiSearch ? 'AI 查' : '搜索'))
+            .height(40)
+            .padding({ left: 14, right: 14 })
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
+            .borderRadius(12)
+            .clickEffect(GradTheme.lightPressFeedback())
+            .enabled(!this.searchingOfficial)
+            .onClick(() => {
+              this.searchFocused = false;
+              void this.runOfficialSearch();
+            });
         }
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
       .width('100%');
+
+      // 预设热词仅在聚焦搜索框时展开，平时把首屏阅读空间完全让给通知内容
+      if (this.searchFocused) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(QUICK_SEARCH_PRESETS, (preset: string) => {
+              Text(preset)
+                .fontSize(12)
+                .fontColor(this.searchInput === preset ? Color.White : GradTheme.TEXT_SECONDARY)
+                .backgroundColor(this.searchInput === preset ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT)
+                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+                .borderRadius(999)
+                .onClick(() => {
+                  GradHaptics.tick();
+                  this.searchFocused = false;
+                  void this.runOfficialSearch(preset);
+                });
+            }, (preset: string) => preset);
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%');
+      }
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 2, bottom: 10 })
-    .backgroundColor(this.appearance.liquidGlass ? Color.Transparent : GradTheme.SURFACE)
-    .backgroundEffect(this.appearance.liquidGlass ? {
-      radius: GradTheme.GLASS_BLUR,
-      saturation: GradTheme.GLASS_SATURATION,
-      brightness: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_BRIGHTNESS_DARK : GradTheme.GLASS_BRIGHTNESS_LIGHT,
-      color: this.appearance.themeMode === 'dark' ? GradTheme.GLASS_TINT_DARK : GradTheme.GLASS_TINT
-    } : undefined);
+    .padding({ left: 16, right: 16, top: 2, bottom: 6 })
+    .backgroundColor(GradTheme.BG);
   }
 
+  /** Apple HIG Segmented Control：单一凹槽轨道 + 抬升选中胶囊，克制且无暗黑刺眼蓝块 */
   @Builder
   private channelSwitchBar() {
-    Row({ space: 8 }) {
+    Row({ space: 4 }) {
       this.channelTabBtn(0, '校内官方通知', this.noticeItems.length.toString());
       this.channelTabBtn(1, '就业查询', this.jobItems.length.toString());
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
-    .backgroundColor(Color.Transparent);
+    .padding(3)
+    .margin({ left: 16, right: 16, top: 2, bottom: 6 })
+    .backgroundColor(GradTheme.SURFACE_ALT)
+    .border({ width: 0.6, color: GradTheme.DIVIDER })
+    .borderRadius(13);
   }
 
   @Builder
   private channelTabBtn(idx: number, label: string, countText: string) {
     Row({ space: 6 }) {
       Text(label)
-        .fontSize(13)
+        .fontSize(13.5)
         .fontWeight(this.activeChannel === idx ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(this.activeChannel === idx ? Color.White : GradTheme.TEXT_SECONDARY)
+        .fontColor(this.activeChannel === idx ? GradTheme.TEXT : GradTheme.TEXT_SECONDARY)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
       if (countText !== '0') {
         Text(countText)
-          .fontSize(10)
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.activeChannel === idx ? GradTheme.PRIMARY : GradTheme.TEXT_MUTED)
-          .backgroundColor(this.activeChannel === idx ? Color.White : GradTheme.SURFACE_ALT)
+          .backgroundColor(this.activeChannel === idx ? GradTheme.PRIMARY_SOFT : Color.Transparent)
           .padding({ left: 6, right: 6, top: 1, bottom: 1 })
           .borderRadius(999);
       }
@@ -817,11 +976,17 @@ export struct MarketIntelTab {
     .layoutWeight(1)
     .height(36)
     .padding({ left: 8, right: 8 })
-    .backgroundColor(this.activeChannel === idx ? GradTheme.PRIMARY : GradTheme.SURFACE)
-    .borderRadius(14)
+    .backgroundColor(this.activeChannel === idx ?
+      (this.isDarkTheme() ? '#2A374C' : GradTheme.SURFACE) : Color.Transparent)
+    .borderRadius(10)
+    .shadow(this.activeChannel === idx ?
+      { radius: 6, color: this.isDarkTheme() ? '#33000000' : '#140F172A', offsetX: 0, offsetY: 1 } : undefined)
     .clickEffect(GradTheme.lightPressFeedback())
     .animation({ curve: GradTheme.springFast() })
     .onClick(() => {
+      if (this.activeChannel !== idx) {
+        GradHaptics.tick();
+      }
       this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
         this.switchChannel(idx);
       });
@@ -867,9 +1032,9 @@ export struct MarketIntelTab {
               .fontColor(GradTheme.PRIMARY)
               .layoutWeight(1);
             Text(this.config.model)
-              .fontSize(10)
+              .fontSize(10.5)
               .fontColor(GradTheme.PRIMARY)
-              .backgroundColor(Color.White)
+              .backgroundColor(GradTheme.SURFACE)
               .padding({ left: 7, right: 7, top: 2, bottom: 2 })
               .borderRadius(999);
           }
@@ -893,7 +1058,7 @@ export struct MarketIntelTab {
             }
             .width('100%')
             .padding(10)
-            .backgroundColor(Color.White)
+            .backgroundColor(GradTheme.SURFACE)
             .borderRadius(10);
           }
 
@@ -920,11 +1085,11 @@ export struct MarketIntelTab {
 
           if (this.config.hasAiReady()) {
             Button(this.searchingAiAnswer ? '归纳中' : 'AI 归纳正文')
-              .height(28)
+              .height(32)
               .padding({ left: 10, right: 10 })
-              .fontSize(11)
+              .fontSize(11.5)
               .fontColor(Color.White)
-              .backgroundColor(GradTheme.PRIMARY)
+              .backgroundColor(GradTheme.PRIMARY_FILL)
               .borderRadius(8)
               .enabled(!this.searchingAiAnswer)
               .onClick(() => {
@@ -1052,16 +1217,16 @@ export struct MarketIntelTab {
   // ==================== 栏一视图：哈工大校内官方通知 ====================
 
   @Builder
-  private campusNoticeColumnView() {
+  private campusNoticeHeaderBlock() {
     Column({ space: 10 }) {
-      // 专题分类筛选条
+      // 专题分类筛选条（深浅色自适应语义色彩，彻底消除暗黑模式刺眼白底）
       Scroll() {
         Row({ space: 6 }) {
-          this.topicChip('all', '全部', GradTheme.PRIMARY, GradTheme.PRIMARY_SOFT);
+          this.topicChip('all', '全部', GradTheme.PRIMARY, GradTheme.PRIMARY_SOFT, GradTheme.PRIMARY_FILL);
           ForEach(CAMPUS_FILTER_CODES, (code: string) => {
             this.topicChipByCode(code);
           }, (code: string) => code);
-          this.topicChip('fav', '★ 收藏', GradTheme.WARNING, GradTheme.WARNING_BG);
+          this.topicChip('fav', '收藏', GradTheme.WARNING, GradTheme.WARNING_BG, '#B45309');
         }
       }
       .scrollable(ScrollDirection.Horizontal)
@@ -1080,12 +1245,12 @@ export struct MarketIntelTab {
             this.sourceFilterChip(def.id, def.name);
           }, (def: PublicSourceDef) => 'sf_' + def.id);
 
-          Text('+ 勾选学院/全部官网')
-            .fontSize(11)
+          Text('+ 勾选学院/官网')
+            .fontSize(11.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(GradTheme.PRIMARY)
             .backgroundColor(GradTheme.PRIMARY_SOFT)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
             .borderRadius(999)
             .onClick(() => this.openPage('pages/MarketSettingsPage'));
         }
@@ -1097,7 +1262,7 @@ export struct MarketIntelTab {
       // 同步信息 + 例行水贴折叠切换 + 可选 AI 精编入口
       Row({ space: 8 }) {
         Text('更新 ' + this.formatUpdatedTime(this.noticeMeta.updatedAt) + ' · 显示 ' +
-          this.filteredNotices().length.toString() + ' 条')
+          this.filteredNoticeCount.toString() + ' 条')
           .fontSize(11)
           .fontColor(GradTheme.TEXT_MUTED)
           .layoutWeight(1);
@@ -1112,7 +1277,9 @@ export struct MarketIntelTab {
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
             .borderRadius(8)
             .onClick(() => {
+              GradHaptics.tick();
               this.showRoutineOverride = !this.showRoutineOverride;
+              this.syncFilteredSources();
             });
         }
 
@@ -1157,28 +1324,6 @@ export struct MarketIntelTab {
         .backgroundColor(GradTheme.PRIMARY_SOFT)
         .borderRadius(14);
       }
-
-      // 通知列表
-      if (this.filteredNotices().length === 0) {
-        Column({ space: 8 }) {
-          Text(this.fetchingNotices ? '正在同步哈工大官方网站通知...' : '当前筛选条件下暂无官方通知')
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(GradTheme.TEXT);
-          Text('可切换“全部”分类、点击右上角“刷新”或前往“官网筛选”勾选你所在的学院官网。')
-            .fontSize(12)
-            .fontColor(GradTheme.TEXT_MUTED)
-            .textAlign(TextAlign.Center);
-        }
-        .width('100%')
-        .padding(24)
-        .backgroundColor(GradTheme.SURFACE)
-        .borderRadius(14);
-      } else {
-        ForEach(this.filteredNotices(), (item: MarketIntelItem) => {
-          this.noticeCard(item);
-        }, (item: MarketIntelItem) => item.id + '_' + (item.favorite ? '1' : '0') + '_' + (item.aiSummarized ? 'a' : 'r'));
-      }
     }
     .width('100%');
   }
@@ -1188,52 +1333,69 @@ export struct MarketIntelTab {
     this.topicChip(
       code,
       getMarketCategoryMeta(code).label,
-      getMarketCategoryMeta(code).accentColor,
-      getMarketCategoryMeta(code).softBgColor
+      this.isDarkTheme() ? getMarketCategoryMeta(code).darkAccentColor : getMarketCategoryMeta(code).accentColor,
+      this.isDarkTheme() ? getMarketCategoryMeta(code).darkSoftBgColor : getMarketCategoryMeta(code).softBgColor,
+      this.isDarkTheme() ? getMarketCategoryMeta(code).darkFillColor : getMarketCategoryMeta(code).accentColor
     );
   }
 
   @Builder
-  private topicChip(code: string, label: string, accent: ResourceColor, softBg: ResourceColor) {
+  private topicChip(code: string, label: string, accent: ResourceColor, softBg: ResourceColor, fillBg: ResourceColor) {
     Text(label)
       .fontSize(12)
-      .fontWeight(this.noticeCategoryFilter === code ? FontWeight.Bold : FontWeight.Normal)
+      .fontWeight(this.noticeCategoryFilter === code ? FontWeight.Bold : FontWeight.Medium)
       .fontColor(this.noticeCategoryFilter === code ? Color.White : accent)
-      .backgroundColor(this.noticeCategoryFilter === code ? accent : softBg)
+      .backgroundColor(this.noticeCategoryFilter === code ? fillBg : softBg)
       .padding({ left: 11, right: 11, top: 6, bottom: 6 })
       .borderRadius(999)
       .onClick(() => {
+        GradHaptics.tick();
         this.noticeCategoryFilter = code;
+        this.syncFilteredSources();
       });
   }
 
+  /** 修复暗黑模式白底白字缺陷：选中态在夜间用高对比深蓝灰 #2B3A52（白字 10.9:1），白天用墨蓝 #1E293B（白字 14.7:1） */
   @Builder
   private sourceFilterChip(code: string, label: string) {
     Text(label)
-      .fontSize(11)
+      .fontSize(11.5)
+      .fontWeight(this.noticeSourceFilter === code ? FontWeight.Bold : FontWeight.Normal)
       .fontColor(this.noticeSourceFilter === code ? Color.White : GradTheme.TEXT_SECONDARY)
-      .backgroundColor(this.noticeSourceFilter === code ? GradTheme.TEXT : GradTheme.SURFACE)
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .backgroundColor(this.noticeSourceFilter === code ?
+        (this.isDarkTheme() ? '#2B3A52' : '#1E293B') : GradTheme.SURFACE)
+      .border({
+        width: 0.6,
+        color: this.noticeSourceFilter === code ?
+          (this.isDarkTheme() ? '#60A5FA' : '#1E293B') : GradTheme.DIVIDER
+      })
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .borderRadius(999)
       .onClick(() => {
+        GradHaptics.tick();
         this.noticeSourceFilter = code;
+        this.syncFilteredSources();
       });
   }
 
   @Builder
   private noticeCard(item: MarketIntelItem) {
-    Column({ space: 6 }) {
+    Column({ space: 7 }) {
       Row({ space: 6 }) {
         Text(getMarketCategoryMeta(item.category).shortLabel)
-          .fontSize(10)
+          .fontSize(11)
           .fontWeight(FontWeight.Bold)
-          .fontColor(getMarketCategoryMeta(item.category).accentColor)
-          .backgroundColor(getMarketCategoryMeta(item.category).softBgColor)
+          .fontColor(this.isDarkTheme() ?
+            getMarketCategoryMeta(item.category).darkAccentColor :
+            getMarketCategoryMeta(item.category).accentColor)
+          .backgroundColor(this.isDarkTheme() ?
+            getMarketCategoryMeta(item.category).darkSoftBgColor :
+            getMarketCategoryMeta(item.category).softBgColor)
           .padding({ left: 7, right: 7, top: 2, bottom: 2 })
           .borderRadius(6);
 
         Text(item.sourceName)
-          .fontSize(11)
+          .fontSize(11.5)
           .fontColor(GradTheme.TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1241,7 +1403,7 @@ export struct MarketIntelTab {
 
         if (item.aiSummarized) {
           Text('AI 精编')
-            .fontSize(10)
+            .fontSize(10.5)
             .fontColor(GradTheme.PRIMARY)
             .backgroundColor(GradTheme.PRIMARY_SOFT)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -1253,9 +1415,10 @@ export struct MarketIntelTab {
           .fontColor(GradTheme.TEXT_MUTED);
 
         Text(item.favorite ? '★' : '☆')
-          .fontSize(16)
+          .fontSize(17)
           .fontColor(item.favorite ? GradTheme.WARNING : GradTheme.TEXT_MUTED)
-          .padding({ left: 4 })
+          .padding({ left: 6, right: 2, top: 2, bottom: 2 })
+          .accessibilityText(item.favorite ? '取消收藏' : '收藏此通知')
           .onClick(() => {
             void this.toggleNoticeFavorite(item.id);
           });
@@ -1263,16 +1426,16 @@ export struct MarketIntelTab {
       .width('100%');
 
       Text(item.title)
-        .fontSize(14)
+        .fontSize(14.5)
         .fontWeight(FontWeight.Bold)
         .fontColor(item.isRoutine ? GradTheme.TEXT_SECONDARY : GradTheme.TEXT)
-        .lineHeight(20)
+        .lineHeight(21)
         .width('100%');
 
       if (item.summary.length > 0) {
         Text(item.summary)
-          .fontSize(12)
-          .lineHeight(18)
+          .fontSize(12.5)
+          .lineHeight(19)
           .fontColor(GradTheme.TEXT_SECONDARY)
           .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1280,13 +1443,13 @@ export struct MarketIntelTab {
       }
 
       if (item.highlights.length > 0) {
-        Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 5, unit: 1 }, cross: { value: 4, unit: 1 } } }) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 5, unit: 1 }, cross: { value: 5, unit: 1 } } }) {
           ForEach(item.highlights, (h: string, idx: number) => {
             Text(h)
-              .fontSize(10)
+              .fontSize(11)
               .fontColor(GradTheme.PRIMARY)
               .backgroundColor(GradTheme.PRIMARY_SOFT)
-              .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
               .borderRadius(6);
           }, (h: string, idx: number) => idx.toString() + h);
         }
@@ -1296,7 +1459,7 @@ export struct MarketIntelTab {
       if (MarketIntelService.matchWatchKeywords(item, this.config.watchKeywords).length > 0) {
         Row({ space: 4 }) {
           Text('命中关注：' + MarketIntelService.matchWatchKeywords(item, this.config.watchKeywords).slice(0, 3).join(' · '))
-            .fontSize(10)
+            .fontSize(11)
             .fontColor(GradTheme.WARNING)
             .backgroundColor(GradTheme.WARNING_BG)
             .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -1306,13 +1469,14 @@ export struct MarketIntelTab {
       }
     }
     .width('100%')
-    .padding(12)
+    .padding(14)
     .backgroundColor(GradTheme.SURFACE)
-    .borderRadius(14)
+    .borderRadius(16)
     .border({
-      width: item.category === 'urgent' ? 1 : 0,
-      color: item.category === 'urgent' ? GradTheme.DANGER : Color.Transparent
+      width: item.category === 'urgent' ? 1 : 0.6,
+      color: item.category === 'urgent' ? GradTheme.DANGER : GradTheme.DIVIDER
     })
+    .clickEffect(GradTheme.pressFeedback())
     .onClick(() => {
       void this.openOfficialDetail(item.title, item.sourceName, item.publishedAt, item.sourceUrl, item.summary);
     });
@@ -1321,7 +1485,7 @@ export struct MarketIntelTab {
   // ==================== 栏二视图：就业查询 ====================
 
   @Builder
-  private hitJobsColumnView() {
+  private hitJobsHeaderBlock() {
     Column({ space: 10 }) {
       // 简洁的就业查询栏（不强行标专业，按需输入关键词直查 job.hit.edu.cn）
       Column({ space: 8 }) {
@@ -1332,11 +1496,12 @@ export struct MarketIntelTab {
             .fontColor(GradTheme.TEXT)
             .layoutWeight(1);
 
-          Text(this.config.jobMasterOnly ? '✓ 仅硕博优先' : '不限学历')
-            .fontSize(11)
+          Text(this.config.jobMasterOnly ? '仅硕博优先' : '不限学历')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.config.jobMasterOnly ? Color.White : GradTheme.TEXT_SECONDARY)
-            .backgroundColor(this.config.jobMasterOnly ? GradTheme.PRIMARY : GradTheme.SURFACE_ALT)
-            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .backgroundColor(this.config.jobMasterOnly ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .borderRadius(999)
             .onClick(() => {
               void this.toggleJobMasterOnly();
@@ -1372,11 +1537,12 @@ export struct MarketIntelTab {
           }
 
           Button('查询')
-            .height(36)
-            .padding({ left: 12, right: 12 })
-            .fontSize(11)
+            .height(38)
+            .padding({ left: 14, right: 14 })
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
             .borderRadius(10)
             .onClick(() => {
               void this.runJobKeywordQuery();
@@ -1434,26 +1600,6 @@ export struct MarketIntelTab {
         .backgroundColor(GradTheme.PRIMARY_SOFT)
         .borderRadius(14);
       }
-
-      if (this.filteredJobs().length === 0) {
-        Column({ space: 8 }) {
-          Text(this.fetchingJobs ? '正在直连哈工大就业信息网...' : '当前条件下暂无就业信息')
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(GradTheme.TEXT);
-          Text('可点击右上角“刷新”或清空关键词查看全校最新招聘与专场宣讲。')
-            .fontSize(12)
-            .fontColor(GradTheme.TEXT_MUTED);
-        }
-        .width('100%')
-        .padding(24)
-        .backgroundColor(GradTheme.SURFACE)
-        .borderRadius(14);
-      } else {
-        ForEach(this.filteredJobs(), (job: HitJobItem) => {
-          this.jobCard(job);
-        }, (job: HitJobItem) => job.id + '_' + (job.favorite ? '1' : '0') + '_' + job.matchedMajors.join(','));
-      }
     }
     .width('100%');
   }
@@ -1462,13 +1608,16 @@ export struct MarketIntelTab {
   private jobKindChip(code: string, label: string) {
     Text(label)
       .fontSize(12)
-      .fontWeight(this.jobKindFilter === code ? FontWeight.Bold : FontWeight.Normal)
+      .fontWeight(this.jobKindFilter === code ? FontWeight.Bold : FontWeight.Medium)
       .fontColor(this.jobKindFilter === code ? Color.White : GradTheme.TEXT_SECONDARY)
-      .backgroundColor(this.jobKindFilter === code ? GradTheme.PRIMARY : GradTheme.SURFACE)
+      .backgroundColor(this.jobKindFilter === code ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE)
+      .border({ width: 0.6, color: this.jobKindFilter === code ? Color.Transparent : GradTheme.DIVIDER })
       .padding({ left: 11, right: 11, top: 6, bottom: 6 })
       .borderRadius(999)
       .onClick(() => {
+        GradHaptics.tick();
         this.jobKindFilter = code;
+        this.syncFilteredSources();
       });
   }
 
@@ -1553,6 +1702,7 @@ export struct MarketIntelTab {
     .padding(12)
     .backgroundColor(GradTheme.SURFACE)
     .borderRadius(14)
+    .clickEffect(GradTheme.pressFeedback())
     .onClick(() => {
       void this.openOfficialDetail(
         job.title,
@@ -1562,6 +1712,47 @@ export struct MarketIntelTab {
         job.summary
       );
     });
+  }
+
+  private async saveNoticeAsAcademicTalk(): Promise<void> {
+    if (this.detailTitle.trim().length === 0) return;
+    const store: GradStorage = GradStorage.getInstance();
+    const profile: GradProfileConfig = await store.loadProfile();
+    const hub: ResearchHubState = await store.loadResearchHub(profile.track);
+    const talk: AcademicTalkItem = new AcademicTalkItem();
+    talk.title = this.detailTitle.trim();
+    talk.dateYmd = /^\d{4}-\d{2}-\d{2}/.test(this.detailDate) ?
+      this.detailDate.substring(0, 10) : ResearchHubHelper.todayYmd();
+    talk.speaker = this.detailSource.trim();
+    talk.location = this.detailDigest?.locationOrScope ?? '';
+    talk.sourceUrl = this.detailUrl;
+    hub.talks.unshift(talk);
+    await store.saveResearchHub(hub);
+    GradHaptics.select();
+    this.getUIContext().getPromptAction().showToast({ message: '已记入「硕博科研台账 · 学术报告」' });
+  }
+
+  private async saveNoticeAsMilestone(): Promise<void> {
+    if (this.detailTitle.trim().length === 0) return;
+    const store: GradStorage = GradStorage.getInstance();
+    const profile: GradProfileConfig = await store.loadProfile();
+    const hub: ResearchHubState = await store.loadResearchHub(profile.track);
+    const ms: CultivationMilestone = new CultivationMilestone();
+    ms.id = generateHubId('ms');
+    ms.title = this.detailTitle.trim();
+    ms.stage = this.detailSource.trim() || '校内通知节点';
+    ms.status = 'doing';
+    const rawDeadline: string = this.detailDigest?.deadlineOrTime ?? '';
+    const m: RegExpExecArray | null = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(rawDeadline);
+    ms.targetDateYmd = m !== null ?
+      (m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0')) : '';
+    ms.note = (rawDeadline.length > 0 ? '关键时间：' + rawDeadline + ' · ' : '') +
+      (this.detailDigest?.aiSummary || this.detailSource);
+    ms.linkedNoticeUrl = this.detailUrl;
+    hub.milestones.push(ms);
+    await store.saveResearchHub(hub);
+    GradHaptics.select();
+    this.getUIContext().getPromptAction().showToast({ message: '已写入「硕博培养时间轴」' });
   }
 
   // ==================== 单篇官方正文阅读 + 可选 AI 划重点弹层 ====================
@@ -1660,6 +1851,38 @@ export struct MarketIntelTab {
       .layoutWeight(1)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .scrollBar(BarState.Auto);
+
+      // 一键转存至硕博培养与科研台账（学术报告 / 培养节点）
+      Row({ space: 8 }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.checkmark_square')).fontSize(13).fontColor([GradTheme.SUCCESS]);
+          Text('记入学术报告')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(GradTheme.SUCCESS);
+        }
+        .layoutWeight(1)
+        .height(34)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(10)
+        .backgroundColor(GradTheme.SUCCESS_BG)
+        .onClick(() => { void this.saveNoticeAsAcademicTalk(); });
+
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.calendar')).fontSize(13).fontColor([GradTheme.WARNING]);
+          Text('写入培养时间轴')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(GradTheme.WARNING);
+        }
+        .layoutWeight(1)
+        .height(34)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(10)
+        .backgroundColor(GradTheme.WARNING_BG)
+        .onClick(() => { void this.saveNoticeAsMilestone(); });
+      }
+      .width('100%');
 
       Row({ space: 10 }) {
         Button(this.detailAiLoading ? '提炼中...' : (this.config.hasAiReady() ? 'AI 划重点' : '配置 AI 划重点'))

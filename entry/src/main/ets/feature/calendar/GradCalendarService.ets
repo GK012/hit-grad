@@ -94,4 +94,51 @@ export class GradCalendarService {
       return out;
     }
   }
+
+  /** 将单个培养节点 / 论文截稿 DDL 写入系统日历（提前 1 天与 3 天提醒）。 */
+  static async addSingleDeadlineEvent(context: common.UIAbilityContext, title: string,
+    dateYmd: string, description: string = ''): Promise<GradCalendarSyncResult> {
+    const out: GradCalendarSyncResult = new GradCalendarSyncResult();
+    const m: RegExpExecArray | null = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateYmd.trim());
+    if (m === null) {
+      out.message = '请先为该事项设置有效日期（格式 YYYY-MM-DD）';
+      return out;
+    }
+    try {
+      const permissions: Permissions[] = [
+        'ohos.permission.READ_CALENDAR',
+        'ohos.permission.WRITE_CALENDAR'
+      ];
+      const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+      const grant = await atManager.requestPermissionsFromUser(context, permissions);
+      const granted: boolean = grant.authResults.every((r: number): boolean => r === 0);
+      if (!granted) {
+        out.message = '未授予系统日历读写权限';
+        return out;
+      }
+      const mgr: calendarManager.CalendarManager = calendarManager.getCalendarManager(context);
+      const cal: calendarManager.Calendar = await mgr.getCalendar();
+      const y: number = Number(m[1]);
+      const mo: number = Number(m[2]);
+      const d: number = Number(m[3]);
+      const startMs: number = new Date(y, mo - 1, d, 9, 0, 0, 0).getTime();
+      const endMs: number = new Date(y, mo - 1, d, 10, 0, 0, 0).getTime();
+      const ev: calendarManager.Event = {
+        title: '[硕博节点] ' + title,
+        type: calendarManager.EventType.NORMAL,
+        startTime: startMs,
+        endTime: endMs,
+        description: (description.length > 0 ? description + '\n' : '') + CALENDAR_TAG + ' 硕博科研台账',
+        reminderTime: [1440, 4320]
+      };
+      await cal.addEvent(ev);
+      out.success = true;
+      out.createdCount = 1;
+      out.message = '已写入手机日历（提前 3 天与 1 天提醒）';
+      return out;
+    } catch (e) {
+      out.message = '写入日历失败：' + (e instanceof Error ? e.message : String(e));
+      return out;
+    }
+  }
 }

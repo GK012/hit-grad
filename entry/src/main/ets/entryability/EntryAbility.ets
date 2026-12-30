@@ -1,7 +1,7 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { display, window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DATA_REVISION_KEY, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradTheme';
+import { DATA_REVISION_KEY, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
 import { GradStorage } from '../common/store/GradStorage';
 
 const DOMAIN: number = 0x0000;
@@ -13,7 +13,16 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate(STATUS_BAR_KEY, 38);
     AppStorage.setOrCreate(NAV_BAR_KEY, 24);
     AppStorage.setOrCreate(DATA_REVISION_KEY, 0);
+    AppStorage.setOrCreate(SYSTEM_DARK_KEY,
+      this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
     void GradStorage.getInstance().init(this.context);
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    if (newConfig.colorMode !== undefined) {
+      AppStorage.setOrCreate(SYSTEM_DARK_KEY,
+        newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+    }
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -25,8 +34,12 @@ export default class EntryAbility extends UIAbility {
     try {
       await GradStorage.getInstance().init(this.context);
       const appearance = await GradStorage.getInstance().loadAppearance();
-      this.context.getApplicationContext().setColorMode(appearance.themeMode === 'dark' ?
-        ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      const targetMode: ConfigurationConstant.ColorMode = appearance.themeMode === 'dark'
+        ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
+        : (appearance.themeMode === 'system'
+          ? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET
+          : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      this.context.getApplicationContext().setColorMode(targetMode);
     } catch (_) {
     }
     windowStage.loadContent('pages/Home', (err) => {

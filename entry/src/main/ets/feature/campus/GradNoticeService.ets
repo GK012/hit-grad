@@ -9,20 +9,43 @@ const TODAY_HIT_BASE: string = 'https://today.hit.edu.cn';
 const HITGS_BASE: string = 'https://hitgs.hit.edu.cn';
 
 export class GradNoticeService {
-  /** 本部研究生专属常用入口（完全剔除本科与深圳/威海无关链接） */
+  /** 本部与异地基地硕博专属常用官方入口（吸收 hitlug/hit-network-resources 实测清单） */
   static readonly GRADUATE_PORTALS: GradPortalItem[] = [
-    new GradPortalItem('研究生管理系统（VPN）', '学籍、培养计划、学期信息与选课入口', GradEasUrls.YJSGL_INDEX, '研究生教务'),
-    new GradPortalItem('研究生课程与成绩系统', '个人课表、课程查询与成绩单', GradEasUrls.GCOURSE_BASE + '/', '研究生教务'),
-    new GradPortalItem('场地课表 / 空教室查询', '查看本部教学楼教室占用与空闲情况', GradEasUrls.GCOURSE_CLASSROOM_PAGE, '研究生教务'),
-    new GradPortalItem('哈工大研究生院官网', '培养方案、学位答辩、奖助学金与重要通知', 'https://hitgs.hit.edu.cn/', '研究生教务'),
-    new GradPortalItem('哈工大图书馆', '文献检索、馆藏查询与校外数据库访问', 'http://www.lib.hit.edu.cn/', '学术科研'),
-    new GradPortalItem('哈工大教师主页', '导师主页、研究方向与联系方式', 'https://homepage.hit.edu.cn/', '学术科研'),
-    new GradPortalItem('哈工大电子邮箱', '校内邮箱 @stu.hit.edu.cn', 'https://mail.hit.edu.cn/', '学术科研'),
-    new GradPortalItem('今日哈工大', '校内公告、学术讲座与各学院通知', 'https://today.hit.edu.cn/', '校内服务'),
-    new GradPortalItem('校园信息门户', '统一门户与校内业务办理', 'http://i.hit.edu.cn/', '校内服务'),
-    new GradPortalItem('校外 VPN 通道', '校外访问校园网与学术资源', 'https://vpn.hit.edu.cn/', '校内服务'),
-    new GradPortalItem('后勤网上服务大厅', '报修、宿舍与校车查询', 'http://hqfw.hit.edu.cn/', '校内服务'),
-    new GradPortalItem('校园地图', '一校区、二校区及科学园导航', 'http://map.hit.edu.cn/', '校内服务')
+    // 1. 硕博教务与培养
+    new GradPortalItem('研究生管理系统（VPN）', '学籍、培养计划、开题中期与选课入口', GradEasUrls.YJSGL_INDEX, '硕博教务与培养', true),
+    new GradPortalItem('研究生课程与成绩系统', '个人课表、课程查询与成绩单', GradEasUrls.GCOURSE_BASE + '/', '硕博教务与培养', true),
+    new GradPortalItem('场地课表 / 空教室查询', '查看本部教学楼教室占用与空闲情况', GradEasUrls.GCOURSE_CLASSROOM_PAGE, '硕博教务与培养', true),
+    new GradPortalItem('哈工大研究生院官网', '培养方案、博士盲审答辩、奖助学金与重要通知', 'https://hitgs.hit.edu.cn/', '硕博教务与培养'),
+    new GradPortalItem('国家卓越工程师学院', '工程硕博培养改革专项、校企联培与实践政策', 'http://nsee.hit.edu.cn/', '硕博教务与培养'),
+    new GradPortalItem('哈工大官方校历', '教学周次、法定节假日与寒暑假安排', 'https://www.hit.edu.cn/xl/list.htm', '硕博教务与培养'),
+    new GradPortalItem('hithesis 学位论文 LaTeX 模板', 'GitHub 开源 · 覆盖开题/中期/硕博毕业论文规范', 'https://github.com/hithesis/hithesis', '硕博教务与培养'),
+
+    // 2. 科研实验与文献
+    new GradPortalItem('分析测试中心', '电镜、XRD、光谱等大型仪器表征预约与测试费', 'http://hitcam.hit.edu.cn/', '科研实验与文献'),
+    new GradPortalItem('哈工大图书馆', '文献检索、馆藏查询与校外数据库访问', 'http://www.lib.hit.edu.cn/', '科研实验与文献'),
+    new GradPortalItem('校内 GitLab 代码托管', '课题组私有仓库与实验代码协作管理', 'https://git.hit.edu.cn/', '科研实验与文献', true),
+    new GradPortalItem('哈工大校内云盘（100GB）', '实验数据备份、组会材料与大文件传输', 'https://pan.hit.edu.cn/', '科研实验与文献'),
+    new GradPortalItem('正版软件平台', 'MATLAB / Office / Windows 校园正版激活', 'https://zb.hit.edu.cn/', '科研实验与文献', true),
+    new GradPortalItem('哈工大教师主页', '导师主页、研究方向与联系方式', 'https://homepage.hit.edu.cn/', '科研实验与文献'),
+    new GradPortalItem('哈工大电子邮箱', '校内邮箱 @stu.hit.edu.cn（投稿与审稿通信）', 'https://mail.hit.edu.cn/', '科研实验与文献'),
+
+    // 3. 财务、奖助与行政
+    new GradPortalItem('计划财务处信息门户', '查助学金/副食补助/酬金发放、科研与差旅报销', 'https://cwc.hit.edu.cn/WFManager/home3.jsp', '财务、奖助与行政', true),
+    new GradPortalItem('校园卡官方服务大厅', '统一认证免登：校园卡充值、挂失解挂与缴网费', 'https://xyk.hit.edu.cn/cassyno/index', '财务、奖助与行政'),
+    new GradPortalItem('网上服务中心', '在读证明、线上事务审批与办理进度追踪', 'https://wsfwzx.hit.edu.cn/', '财务、奖助与行政'),
+    new GradPortalItem('学工平台（离校与请销假）', '异地实践/寒暑假离校备案、助学金与请销假', 'https://xg.hit.edu.cn/', '财务、奖助与行政'),
+    new GradPortalItem('校园统一缴费平台', '学费、住宿费、网费线上缴费入口', 'https://payment.hit.edu.cn/', '财务、奖助与行政'),
+    new GradPortalItem('校园信息门户', '统一身份门户与全校业务聚合入口', 'http://i.hit.edu.cn/', '财务、奖助与行政'),
+    new GradPortalItem('后勤网上服务大厅', '宿舍报修、电控查询与校车班次', 'http://hqfw.hit.edu.cn/', '财务、奖助与行政'),
+    new GradPortalItem('校园地图', '一校区、二校区及科学园楼宇导航', 'http://map.hit.edu.cn/', '财务、奖助与行政'),
+
+    // 4. 异地基地与校外直连
+    new GradPortalItem('深信服 WebVPN 快速通道', '异地研究院/企业基地直连校内数据库与财务系统首选', 'https://ivpn.hit.edu.cn/', '异地基地与校外直连'),
+    new GradPortalItem('校外统一 VPN 入口', '校外访问校园网与教务系统', 'https://vpn.hit.edu.cn/', '异地基地与校外直连'),
+    new GradPortalItem('郑州高等研究院官网', '学生培养部公告、月度补贴发放与基地办事指南', 'https://zri.hit.edu.cn/', '异地基地与校外直连'),
+    new GradPortalItem('重庆研究院官网', '教育中心公告、联培基地管理与生活服务', 'https://cri.hit.edu.cn/', '异地基地与校外直连'),
+    new GradPortalItem('苏州高等研究院官网', '长三角研究生部通知、财务服务与报销指南', 'https://sri.hit.edu.cn/', '异地基地与校外直连'),
+    new GradPortalItem('北京研究院通知专栏', '今日哈工大北京研究院官方动态与培养通知', 'https://today.hit.edu.cn/taxonomy/term/40662', '异地基地与校外直连')
   ];
 
   static async fetchTodayHitNotices(page: number = 0): Promise<GradNoticeItem[]> {

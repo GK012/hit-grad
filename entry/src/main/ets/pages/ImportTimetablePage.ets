@@ -315,20 +315,47 @@ struct ImportTimetablePage {
         }
       }
     }
+    const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
+    await GradStorage.getInstance().init(ctx);
+    const existingList: GradTimetable[] = await GradStorage.getInstance().loadTimetables();
+    const prevSameTerm: GradTimetable | undefined = existingList.find(
+      (item: GradTimetable): boolean => item.termCode === term.getCode()
+    );
+
     const tt: GradTimetable = new GradTimetable();
+    if (prevSameTerm !== undefined) {
+      tt.id = prevSameTerm.id;
+    }
     tt.name = term.name;
     tt.termCode = term.getCode();
     tt.startTimeMs = GradTimeUtils.mondayMsOf(this.startTimeMs);
     tt.totalWeeks = maxWeek;
-    tt.courses = courses;
+
+    // 保留同一学期用户手动添加的组会/自定义课程，并统计教务课表变更摘要
+    const preservedManual: GradCourse[] = prevSameTerm !== undefined ?
+      prevSameTerm.courses.filter((c: GradCourse): boolean => c.manual) : [];
+    const mergedCourses: GradCourse[] = courses.slice();
+    for (let i: number = 0; i < preservedManual.length; i++) {
+      mergedCourses.push(preservedManual[i]);
+    }
+    tt.courses = mergedCourses;
     tt.updatedAt = Date.now();
 
-    const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
-    await GradStorage.getInstance().init(ctx);
     await GradStorage.getInstance().upsertTimetable(tt, true);
-    this.getUIContext().getPromptAction().showToast({
-      message: '成功导入 ' + courses.length.toString() + ' 条研究生课程！'
-    });
+    let toastMsg: string = '已导入 ' + courses.length.toString() + ' 门教务课程';
+    if (prevSameTerm !== undefined) {
+      const prevEasCount: number = prevSameTerm.courses.filter((c: GradCourse): boolean => !c.manual).length;
+      const diff: number = courses.length - prevEasCount;
+      const parts: string[] = [];
+      if (diff > 0) parts.push('新增 ' + diff.toString() + ' 门');
+      else if (diff < 0) parts.push('减少 ' + Math.abs(diff).toString() + ' 门');
+      else parts.push('课程数无变化');
+      if (preservedManual.length > 0) {
+        parts.push('保留 ' + preservedManual.length.toString() + ' 条手动日程');
+      }
+      toastMsg = '已更新 ' + courses.length.toString() + ' 门教务课程（' + parts.join(' · ') + '）';
+    }
+    this.getUIContext().getPromptAction().showToast({ message: toastMsg });
     this.getUIContext().getRouter().back();
   }
 
@@ -388,6 +415,21 @@ struct ImportTimetablePage {
             .domStorageAccess(true)
             .databaseAccess(true)
             .mixedMode(MixedMode.All)
+            .onOverrideUrlLoading((request: WebResourceRequest): boolean => {
+              if (!request.isMainFrame()) {
+                return false;
+              }
+              const rawUrl: string = request.getRequestUrl();
+              const upgraded: string = GradEasUrls.secureBenbuVpnUrl(rawUrl);
+              if (upgraded !== rawUrl) {
+                try {
+                  this.webCtrl.loadUrl(upgraded);
+                  return true;
+                } catch (_) {
+                }
+              }
+              return false;
+            })
             .onPageEnd((event) => {
               void this.handleWebBridgePageEnd(event?.url ?? '');
             })
