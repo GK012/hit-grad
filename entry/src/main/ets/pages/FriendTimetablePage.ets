@@ -8,7 +8,6 @@
  */
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { uiMaterial } from '@kit.ArkUI';
 import { GradAppearanceConfig, GradSession, GradTimetable } from '../common/model/GradModels';
 import { GradStorage } from '../common/store/GradStorage';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
@@ -486,8 +485,8 @@ struct FriendTimetablePage {
           dragBar: true,
           showClose: false,
           preferType: SheetType.BOTTOM,
-          systemMaterial: GradTheme.buildImmersiveMaterial(
-            uiMaterial.ImmersiveStyle.THICK, true, this.isDarkTheme(), this.appearance.liquidGlass
+          systemMaterial: GradTheme.safeImmersiveMaterial(
+            true, true, this.isDarkTheme(), this.appearance.liquidGlass
           ),
           onDisappear: () => {
             this.showShareSheet = false;
@@ -503,8 +502,8 @@ struct FriendTimetablePage {
           dragBar: true,
           showClose: false,
           preferType: SheetType.BOTTOM,
-          systemMaterial: GradTheme.buildImmersiveMaterial(
-            uiMaterial.ImmersiveStyle.THICK, true, this.isDarkTheme(), this.appearance.liquidGlass
+          systemMaterial: GradTheme.safeImmersiveMaterial(
+            true, true, this.isDarkTheme(), this.appearance.liquidGlass
           ),
           onDisappear: () => {
             this.showImportSheet = false;

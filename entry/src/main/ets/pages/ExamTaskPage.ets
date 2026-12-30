@@ -7,7 +7,6 @@
  *  - 考试地点自动识别哈工大本部教学楼，支持一键唤起地图定位导航。
  */
 import { common } from '@kit.AbilityKit';
-import { uiMaterial } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
   generateId,
@@ -20,6 +19,7 @@ import { GradStorage } from '../common/store/GradStorage';
 import {
   GradTheme,
   NAV_BAR_KEY,
+  SafeSystemMaterialModifier,
   STATUS_BAR_KEY,
   SYSTEM_DARK_KEY
 } from '../common/theme/GradTheme';
@@ -345,8 +345,8 @@ struct ExamTaskPage {
           .width(36)
           .height(36)
           .backgroundColor(GradTheme.SURFACE)
-          .systemMaterial(GradTheme.buildImmersiveMaterial(
-            uiMaterial.ImmersiveStyle.ULTRA_THIN, true, this.isDarkTheme(), this.appearance.liquidGlass
+          .attributeModifier(new SafeSystemMaterialModifier(
+            false, true, this.isDarkTheme(), this.appearance.liquidGlass
           ))
           .clickEffect(GradTheme.lightPressFeedback())
           .onClick(() => {

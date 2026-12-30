@@ -30,8 +30,10 @@ import {
   CapsuleColorStyle,
   CourseProgressInfo,
   DATA_REVISION_KEY,
+  FloatingTabsModifier,
   GradTheme,
   NAV_BAR_KEY,
+  SafeSystemMaterialModifier,
   STATUS_BAR_KEY,
   SYSTEM_DARK_KEY
 } from '../common/theme/GradTheme';
@@ -1023,12 +1025,9 @@ struct Home {
       .scrollable(false)
       .animationCurve(GradTheme.springSmooth())
       .barHeight(NAV_BAR_HEIGHT + 4)
-      .barFloatingStyle({
-        barSideMargin: 18,
-        barBottomMargin: Math.max(10, this.navBarInset),
-        adaptToHandedness: true,
-        systemMaterial: this.immersiveMaterial(false, true)
-      })
+      .attributeModifier(new FloatingTabsModifier(
+        this.navBarInset, this.isDarkTheme(), this.appearance.liquidGlass
+      ))
       .onChange((index: number) => {
         if (this.currentTab !== index) {
           GradHaptics.tick();
@@ -1879,7 +1878,9 @@ struct Home {
         .backgroundColor(this.appearance.liquidGlass ?
           (this.isDarkTheme() ? GradTheme.GLASS_TINT_DARK : GradTheme.GLASS_TINT) : GradTheme.SURFACE)
         .border({ width: 0.8, color: GradTheme.DIVIDER })
-        .systemMaterial(this.immersiveMaterial(false, true))
+        .attributeModifier(new SafeSystemMaterialModifier(
+          false, true, this.isDarkTheme(), this.appearance.liquidGlass
+        ))
         .shadow({ radius: 14, color: '#220F172A', offsetX: 0, offsetY: 4 })
         .clickEffect(GradTheme.lightPressFeedback())
         .accessibilityText('滚动查看本周晚间课程')

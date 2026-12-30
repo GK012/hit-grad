@@ -7,6 +7,7 @@
  *  - 统一物理弹簧曲线（curves.springMotion）与原生回弹按压反馈（ClickEffectLevel.MIDDLE），实现丝滑跟手交互。
  */
 import { curves, uiMaterial } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { GradCourse } from '../model/GradModels';
 
 export const STATUS_BAR_KEY: string = 'grad_status_bar_vp';
@@ -125,6 +126,15 @@ export class GradTheme {
     return '白天模式';
   }
 
+  /** 判断当前设备系统是否达到 HarmonyOS 7.0 (API 26) 且支持原生液态玻璃 API（避免 API 23/24 手机及 PC 启动崩溃）。 */
+  static supportsApi26Material(): boolean {
+    try {
+      return deviceInfo.sdkApiVersion >= 26 && uiMaterial.isImmersiveMaterialSupported();
+    } catch (_) {
+      return false;
+    }
+  }
+
   /**
    * API 23~26 安全版液态玻璃构建：避免低版本鸿蒙设备在调用点直接访问 uiMaterial.ImmersiveStyle 导致崩溃。
    */
@@ -134,15 +144,13 @@ export class GradTheme {
     isDark: boolean = false,
     enabled: boolean = true
   ): uiMaterial.ImmersiveMaterial | undefined {
-    if (!enabled) {
+    if (!enabled || !GradTheme.supportsApi26Material()) {
       return undefined;
     }
     try {
-      if (uiMaterial.isImmersiveMaterialSupported()) {
-        const style: uiMaterial.ImmersiveStyle = thick ?
-          uiMaterial.ImmersiveStyle.THICK : uiMaterial.ImmersiveStyle.THIN;
-        return GradTheme.buildImmersiveMaterial(style, interactive, isDark, enabled);
-      }
+      const style: uiMaterial.ImmersiveStyle = thick ?
+        uiMaterial.ImmersiveStyle.THICK : uiMaterial.ImmersiveStyle.THIN;
+      return GradTheme.buildImmersiveMaterial(style, interactive, isDark, enabled);
     } catch (_) {
     }
     return undefined;
@@ -155,22 +163,20 @@ export class GradTheme {
     isDark: boolean = false,
     enabled: boolean = true
   ): uiMaterial.ImmersiveMaterial | undefined {
-    if (!enabled) {
+    if (!enabled || !GradTheme.supportsApi26Material()) {
       return undefined;
     }
     try {
-      if (uiMaterial.isImmersiveMaterialSupported()) {
-        const tint: string = isDark ? '#24141C28' : '#26FFFFFF';
-        const light: string = isDark ? '#6693C5FD' : '#E6FFFFFF';
-        return new uiMaterial.ImmersiveMaterial({
-          style: style,
-          materialColor: tint,
-          colorInvert: false,
-          applyShadow: true,
-          interactive: interactive,
-          lightEffect: { color: light }
-        });
-      }
+      const tint: string = isDark ? '#24141C28' : '#26FFFFFF';
+      const light: string = isDark ? '#6693C5FD' : '#E6FFFFFF';
+      return new uiMaterial.ImmersiveMaterial({
+        style: style,
+        materialColor: tint,
+        colorInvert: false,
+        applyShadow: true,
+        interactive: interactive,
+        lightEffect: { color: light }
+      });
     } catch (_) {
     }
     return undefined;
@@ -273,5 +279,71 @@ export class GradTheme {
     info.percent = Math.round((done / sorted.length) * 100);
     info.label = done.toString() + '/' + sorted.length.toString();
     return info;
+  }
+}
+
+/**
+ * Tabs 底栏跨 API 版本安全修饰器：
+ * - HarmonyOS 7.0 (API 26+) 启用原生悬浮液态玻璃底栏 barFloatingStyle；
+ * - HarmonyOS 6.1 (API 23~25，含 Mate 60 与 MateBook Pro S PC) 自动降级为原生磨砂底栏，彻底避免 undefined is not callable 启动闪退。
+ */
+export class FloatingTabsModifier implements AttributeModifier<TabsAttribute> {
+  private navBarInset: number;
+  private isDark: boolean;
+  private liquidGlass: boolean;
+
+  constructor(navBarInset: number, isDark: boolean, liquidGlass: boolean) {
+    this.navBarInset = navBarInset;
+    this.isDark = isDark;
+    this.liquidGlass = liquidGlass;
+  }
+
+  applyNormalAttribute(instance: TabsAttribute): void {
+    if (GradTheme.supportsApi26Material()) {
+      try {
+        instance.barFloatingStyle({
+          barSideMargin: 18,
+          barBottomMargin: Math.max(10, this.navBarInset),
+          adaptToHandedness: true,
+          systemMaterial: GradTheme.safeImmersiveMaterial(false, true, this.isDark, this.liquidGlass)
+        });
+        return;
+      } catch (_) {
+      }
+    }
+    instance.barBackgroundColor(this.isDark ? '#EB151C28' : '#F2FFFFFF');
+    instance.barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK);
+  }
+}
+
+/**
+ * 通用组件 API 26 systemMaterial 安全修饰器：
+ * 仅在 API 26+ 且支持 ImmersiveMaterial 时调用 instance.systemMaterial，低版本静默跳过不崩溃。
+ */
+export class SafeSystemMaterialModifier implements AttributeModifier<CommonAttribute> {
+  private thick: boolean;
+  private interactive: boolean;
+  private isDark: boolean;
+  private enabled: boolean;
+
+  constructor(thick: boolean, interactive: boolean, isDark: boolean, enabled: boolean) {
+    this.thick = thick;
+    this.interactive = interactive;
+    this.isDark = isDark;
+    this.enabled = enabled;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (!this.enabled || !GradTheme.supportsApi26Material()) {
+      return;
+    }
+    try {
+      const mat: uiMaterial.ImmersiveMaterial | undefined =
+        GradTheme.safeImmersiveMaterial(this.thick, this.interactive, this.isDark, this.enabled);
+      if (mat !== undefined) {
+        instance.systemMaterial(mat);
+      }
+    } catch (_) {
+    }
   }
 }

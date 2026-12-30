@@ -275,3 +275,27 @@ test('AppGallery compliance: no third-party payment jumps, no querySchemes, pre-
   const homePage = fs.readFileSync(path.join(ROOT, 'entry/src/main/ets/pages/Home.ets'), 'utf8');
   assert.ok(homePage.includes('if (this.privacyAccepted)'));
 });
+
+test('HarmonyOS API 23/24 phone & PC compatibility: no direct API 26 modifier calls outside GradTheme', () => {
+  const etsRoot = path.join(ROOT, 'entry/src/main/ets');
+  const walk = (dir) => {
+    let out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out = out.concat(walk(full));
+      else if (ent.name.endsWith('.ets')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walk(etsRoot)) {
+    if (file.endsWith('GradTheme.ets')) continue;
+    const src = fs.readFileSync(file, 'utf8');
+    assert.ok(!src.includes('.barFloatingStyle('), `${file} must not call API 26 .barFloatingStyle() directly`);
+    assert.ok(!src.includes('.systemMaterial('), `${file} must not call API 26 .systemMaterial() directly`);
+    assert.ok(!src.includes('uiMaterial.ImmersiveStyle.'), `${file} must not touch uiMaterial.ImmersiveStyle directly`);
+  }
+  const gradTheme = fs.readFileSync(path.join(ROOT, 'entry/src/main/ets/common/theme/GradTheme.ets'), 'utf8');
+  assert.ok(gradTheme.includes('deviceInfo.sdkApiVersion >= 26'));
+  assert.ok(gradTheme.includes('FloatingTabsModifier'));
+  assert.ok(gradTheme.includes('SafeSystemMaterialModifier'));
+});

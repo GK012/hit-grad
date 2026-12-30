@@ -18,6 +18,7 @@ function load(file) {
   cache.set(file, mod);
   const req = name => {
     if (name === '@kit.RemoteCommunicationKit') return { rcp };
+    if (name === '@kit.BasicServicesKit') return { deviceInfo: { sdkApiVersion: 26 } };
     if (name === '@kit.PerformanceAnalysisKit') return { hilog: { info() {}, warn() {}, error() {} } };
     if (name === '@kit.ArkUI') {
       return {

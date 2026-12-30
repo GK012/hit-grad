@@ -28,21 +28,33 @@ export class GradHaptics {
 
   /** 极轻拨盘刻度感：切换 Tab、Swiper 切周、切换胶囊筛选项 */
   static tick(): void {
-    GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_SOFT, 48);
+    try {
+      GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_SOFT, 48);
+    } catch (_) {
+    }
   }
 
   /** 清脆确认感：勾选完成待办、下拉刷新触发、切换开关 */
   static select(): void {
-    GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_SHARP, 65);
+    try {
+      GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_SHARP, 65);
+    } catch (_) {
+    }
   }
 
   /** 正向完成反馈：保存课程/待办、同步成功 */
   static success(): void {
-    GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_NOTICE_SUCCESS, 70);
+    try {
+      GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_NOTICE_SUCCESS, 70);
+    } catch (_) {
+    }
   }
 
   /** 警示轻震：删除确认等不可逆操作 */
   static warning(): void {
-    GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_NOTICE_WARNING, 75);
+    try {
+      GradHaptics.triggerPreset(vibrator.HapticFeedback.EFFECT_NOTICE_WARNING, 75);
+    } catch (_) {
+    }
   }
 }
