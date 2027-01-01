@@ -1,14 +1,26 @@
 /**
  * AboutPage.ets — 关于工大研助手（含非官方声明、开发者联系、隐私入口与工信部 ICP 备案展示）。
  */
+import { pasteboard } from '@kit.BasicServicesKit';
 import { ComplianceConfig } from '../common/compliance/ComplianceContent';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradTheme';
+import { GradHaptics } from '../common/util/GradHaptics';
 
 @Entry
 @Component
 struct AboutPage {
   @StorageProp(STATUS_BAR_KEY) statusBarInset: number = 38;
   @StorageProp(NAV_BAR_KEY) navBarInset: number = 24;
+
+  private copyEmail(): void {
+    try {
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, ComplianceConfig.CONTACT_EMAIL);
+      pasteboard.getSystemPasteboard().setDataSync(data);
+      GradHaptics.select();
+      this.getUIContext().getPromptAction().showToast({ message: '已复制联系邮箱：' + ComplianceConfig.CONTACT_EMAIL });
+    } catch (_) {
+    }
+  }
 
   private openWeb(title: string, url: string): void {
     this.getUIContext().getRouter().pushUrl({
@@ -94,14 +106,16 @@ struct AboutPage {
             this.infoRow('用户协议', '查看应用使用条款与免责说明', () => {
               this.getUIContext().getRouter().pushUrl({ url: 'pages/PrivacyPolicyPage', params: { 'tab': 'agreement' } });
             }, true);
-            this.infoRow('开发者', ComplianceConfig.DEVELOPER_NAME, () => {}, true);
-            this.infoRow('联系邮箱', ComplianceConfig.CONTACT_EMAIL, () => {}, true);
+            this.infoRow('开发者', ComplianceConfig.DEVELOPER_NAME, () => {}, true, false);
+            this.infoRow('联系邮箱', ComplianceConfig.CONTACT_EMAIL + '（点击复制）', () => {
+              this.copyEmail();
+            }, true, true);
             this.infoRow('项目主页', ComplianceConfig.REPO_URL, () => {
               this.openWeb('GitHub 项目主页', ComplianceConfig.REPO_URL);
-            }, true);
+            }, true, true);
             this.infoRow('ICP 备案号', ComplianceConfig.ICP_FILING_NUMBER, () => {
               this.openWeb('工信部政务服务平台', ComplianceConfig.MIIT_BEIAN_URL);
-            }, true);
+            }, true, true);
           }
           .width('100%')
           .backgroundColor(GradTheme.SURFACE)
@@ -121,7 +135,7 @@ struct AboutPage {
   }
 
   @Builder
-  private infoRow(label: string, value: string, onTap: () => void, divider: boolean) {
+  private infoRow(label: string, value: string, onTap: () => void, divider: boolean, clickable: boolean = true) {
     Row({ space: 10 }) {
       Column({ space: 3 }) {
         Text(label)
@@ -137,9 +151,11 @@ struct AboutPage {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
 
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(14)
-        .fontColor([GradTheme.TEXT_MUTED]);
+      if (clickable) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([GradTheme.TEXT_MUTED]);
+      }
     }
     .width('100%')
     .padding(14)

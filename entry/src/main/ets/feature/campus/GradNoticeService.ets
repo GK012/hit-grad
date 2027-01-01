@@ -13,7 +13,8 @@ export class GradNoticeService {
   static readonly GRADUATE_PORTALS: GradPortalItem[] = [
     // 1. 硕博教务与培养
     new GradPortalItem('研究生管理系统（VPN）', '学籍、培养计划、开题中期与选课入口', GradEasUrls.YJSGL_INDEX, '硕博教务与培养', true),
-    new GradPortalItem('研究生课程与成绩系统', '个人课表、课程查询与成绩单', GradEasUrls.GCOURSE_BASE + '/', '硕博教务与培养', true),
+    new GradPortalItem('研究生课程与成绩系统', '个人课表、课程查询、成绩单与期末教学评价', GradEasUrls.GCOURSE_BASE + '/', '硕博教务与培养', true),
+    new GradPortalItem('长江雨课堂（网页端）', '课程课件、随堂测验、线上作业与考试', 'https://changjiang.yuketang.cn/web', '硕博教务与培养'),
     new GradPortalItem('场地课表 / 空教室查询', '查看本部教学楼教室占用与空闲情况', GradEasUrls.GCOURSE_CLASSROOM_PAGE, '硕博教务与培养', true),
     new GradPortalItem('哈工大研究生院官网', '培养方案、博士盲审答辩、奖助学金与重要通知', 'https://hitgs.hit.edu.cn/', '硕博教务与培养'),
     new GradPortalItem('国家卓越工程师学院', '工程硕博培养改革专项、校企联培与实践政策', 'http://nsee.hit.edu.cn/', '硕博教务与培养'),
@@ -33,6 +34,7 @@ export class GradNoticeService {
     new GradPortalItem('计划财务处信息门户', '查助学金/副食补助/酬金发放、科研与差旅报销', 'https://cwc.hit.edu.cn/WFManager/home3.jsp', '财务、奖助与行政', true),
     new GradPortalItem('校园卡官方服务大厅', '统一认证免登：校园卡充值、挂失解挂与缴网费', 'https://xyk.hit.edu.cn/cassyno/index', '财务、奖助与行政'),
     new GradPortalItem('网上服务中心', '在读证明、线上事务审批与办理进度追踪', 'https://wsfwzx.hit.edu.cn/', '财务、奖助与行政'),
+    new GradPortalItem('校长信箱 / 师生建言', '向学校反映校园生活、教学与科研保障建议', 'http://xxb.hit.edu.cn/', '财务、奖助与行政'),
     new GradPortalItem('学工平台（离校与请销假）', '异地实践/寒暑假离校备案、助学金与请销假', 'https://xg.hit.edu.cn/', '财务、奖助与行政'),
     new GradPortalItem('校园统一缴费平台', '学费、住宿费、网费线上缴费入口', 'https://payment.hit.edu.cn/', '财务、奖助与行政'),
     new GradPortalItem('校园信息门户', '统一身份门户与全校业务聚合入口', 'http://i.hit.edu.cn/', '财务、奖助与行政'),

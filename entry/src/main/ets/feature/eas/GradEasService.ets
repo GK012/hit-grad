@@ -878,9 +878,16 @@ export class GradEasService {
     let numericCredits: number = 0;
     let weightedScoreSum: number = 0;
     let weightedGpaSum: number = 0;
+    const seenCredits: Set<string> = new Set<string>();
     for (let i: number = 0; i < items.length; i++) {
       const g: GradGradeItem = items[i];
-      totalCredits += g.credit;
+      const dedupeKey: string = (g.courseCode.trim() || g.courseName.trim()) + '@' + g.termName.trim();
+      const passed: boolean = g.numericScore >= 60 ||
+        (g.numericScore < 0 && g.scoreText.trim().length > 0 && !/不及格|不通过|缺考|作弊/.test(g.scoreText));
+      if (passed && g.credit > 0 && (dedupeKey.length <= 1 || !seenCredits.has(dedupeKey))) {
+        if (dedupeKey.length > 1) seenCredits.add(dedupeKey);
+        totalCredits += g.credit;
+      }
       if (g.numericScore >= 0 && g.credit > 0) {
         numericCredits += g.credit;
         weightedScoreSum += g.numericScore * g.credit;

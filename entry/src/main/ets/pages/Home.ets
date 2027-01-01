@@ -23,7 +23,8 @@ import {
   GradGradeResult,
   GradSession,
   GradTaskItem,
-  GradTimetable
+  GradTimetable,
+  TimetableHistoryEntry
 } from '../common/model/GradModels';
 import { GradStorage } from '../common/store/GradStorage';
 import {
@@ -70,6 +71,7 @@ import {
   TrackOption
 } from '../feature/research/ResearchHubModels';
 import { MarketIntelTab } from '../components/MarketIntelTab';
+import { LiquidTabBar, LiquidTabDef } from '../components/LiquidTabBar';
 
 const PERIOD_ROW_HEIGHT: number = 58;
 const TIME_COL_WIDTH: number = 42;
@@ -130,6 +132,14 @@ interface TabItemParams {
 const QUICK_BUILDINGS: string[] = ['正心楼', '诚意楼', '致知楼', '格物楼'];
 const WEEK_PRESETS: string[] = ['1-16', '1-8', '9-16', '1,3,5,7,9,11,13,15', '2,4,6,8,10,12,14,16'];
 const WEEK_PRESET_LABELS: string[] = ['1-16周', '前8周', '后8周', '单周', '双周'];
+const PERSONAL_SCHEDULE_PRESETS: string[] = ['课题组周会', '实验排班', '学术报告', '自习'];
+const HOME_TAB_DEFS: LiquidTabDef[] = [
+  { icon: $r('sys.symbol.sun_max'), activeIcon: $r('sys.symbol.sun_max_fill'), label: '今日' },
+  { icon: $r('sys.symbol.calendar'), activeIcon: $r('sys.symbol.calendar_badge_clock'), label: '课表' },
+  { icon: $r('sys.symbol.magnifyingglass'), activeIcon: $r('sys.symbol.magnifyingglass'), label: '校内' },
+  { icon: $r('sys.symbol.graduationcap'), activeIcon: $r('sys.symbol.graduationcap_fill'), label: '工作台' },
+  { icon: $r('sys.symbol.person'), activeIcon: $r('sys.symbol.person_crop_circle_fill'), label: '我的' }
+];
 
 @Entry
 @Component
@@ -187,8 +197,10 @@ struct Home {
   @State addCourseCount: number = 2;
   @State addCourseWeeks: string = '1-16';
 
-  // 课表视图设置 & 当周课表分享图浮层
+  // 课表视图设置、历史版本回滚 & 当周课表分享图浮层
   @State showTimetableSettings: boolean = false;
+  @State showTimetableHistory: boolean = false;
+  @State timetableHistory: TimetableHistoryEntry[] = [];
   @State timetableSnapshot: image.PixelMap | undefined = undefined;
   @State showSnapshotPreview: boolean = false;
 
@@ -435,31 +447,63 @@ struct Home {
     void this.reloadAll(false);
   }
 
+  private releaseTimetableSnapshot(): void {
+    if (this.timetableSnapshot !== undefined) {
+      try {
+        this.timetableSnapshot.release();
+      } catch (_) {
+      }
+      this.timetableSnapshot = undefined;
+    }
+  }
+
   aboutToDisappear(): void {
     if (this.clockTimer >= 0) {
       clearInterval(this.clockTimer);
       this.clockTimer = -1;
     }
+    this.releaseTimetableSnapshot();
   }
 
+  private reloadTimer: number = -1;
+
   private onDataChanged(): void {
-    void this.reloadAll(false);
+    // 合并高频存储写入触发的重载风暴，避免连续 5~7 次并发读取覆盖输入框草稿
+    if (this.reloadTimer !== -1) {
+      clearTimeout(this.reloadTimer);
+    }
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = -1;
+      void this.reloadAll(false);
+    }, 80);
   }
 
   private async reloadAll(resetWeek: boolean): Promise<void> {
     const store: GradStorage = GradStorage.getInstance();
     this.session = await store.loadSession();
     this.timetables = await store.loadTimetables();
+    this.timetableHistory = await store.loadTimetableHistory();
     const prevId: string = this.activeTimetable?.id ?? '';
     this.activeTimetable = await store.loadActiveTimetable();
     this.tasks = await store.loadTasks();
-    this.exams = await store.loadExams();
+    const rawExams: GradExamItem[] = await store.loadExams();
+    const nowStart: number = new Date().setHours(0, 0, 0, 0);
+    this.exams = rawExams.slice().sort((a: GradExamItem, b: GradExamItem): number => {
+      const aPast: boolean = a.timestampMs > 0 && a.timestampMs < nowStart;
+      const bPast: boolean = b.timestampMs > 0 && b.timestampMs < nowStart;
+      if (aPast !== bPast) return aPast ? 1 : -1;
+      return (a.timestampMs || 0) - (b.timestampMs || 0);
+    });
     this.appearance = await store.loadAppearance();
-    this.nicknameDraft = this.appearance.nickname;
+    if (!this.showNicknameEditor) {
+      this.nicknameDraft = this.appearance.nickname;
+    }
     this.profile = await store.loadProfile();
-    this.customBaseDraft = this.profile.customBaseName;
-    this.schoolAdvisorDraft = this.profile.schoolAdvisor;
-    this.enterpriseAdvisorDraft = this.profile.enterpriseAdvisor;
+    if (!this.showAdvisorEditor) {
+      this.customBaseDraft = this.profile.customBaseName;
+      this.schoolAdvisorDraft = this.profile.schoolAdvisor;
+      this.enterpriseAdvisorDraft = this.profile.enterpriseAdvisor;
+    }
     this.researchHub = await store.loadResearchHub(this.profile.track);
     const gradesCache: GradGradeResult | undefined = await store.loadGradesCache();
     this.gradeSummary = gradesCache !== undefined ?
@@ -606,7 +650,9 @@ struct Home {
     }
   }
 
-  private openAddCourseModal(courseToEdit?: GradCourse): void {
+  private openAddCourseModal(courseToEdit?: GradCourse, prefillDay?: number, prefillBegin?: number,
+    prefillCount?: number, prefillWeeks?: string): void {
+    const wasDetailOpen: boolean = this.selectedCourse !== undefined;
     if (courseToEdit !== undefined) {
       this.editingCourseId = courseToEdit.id;
       this.addCourseName = courseToEdit.name;
@@ -621,13 +667,45 @@ struct Home {
       this.addCourseName = '';
       this.addCourseRoom = '';
       this.addCourseTeacher = '';
-      this.addCourseDay = GradTimeUtils.dayOfWeek(this.nowMs);
-      this.addCourseBegin = 1;
-      this.addCourseCount = 2;
-      this.addCourseWeeks = '1-16';
+      this.addCourseDay = prefillDay !== undefined ? prefillDay : GradTimeUtils.dayOfWeek(this.nowMs);
+      this.addCourseBegin = prefillBegin !== undefined ? prefillBegin : 1;
+      this.addCourseCount = prefillCount !== undefined ? prefillCount : 2;
+      this.addCourseWeeks = prefillWeeks !== undefined ? prefillWeeks : '1-16';
     }
     this.selectedCourse = undefined;
-    this.showAddCourse = true;
+    if (wasDetailOpen) {
+      // 避开同帧 dismiss + present bindSheet 竞态，确保编辑弹层稳定拉起
+      setTimeout(() => {
+        this.showAddCourse = true;
+      }, 120);
+    } else {
+      this.showAddCourse = true;
+    }
+  }
+
+  /** 长按课表空白格快速建课/个人日程（自动计算连续可用空节数，不与已有课冲突）。 */
+  private onLongPressEmptySlot(weekNum: number, day: number, section: number): void {
+    GradHaptics.select();
+    const dayCourses: GradCourse[] = this.coursesInWeekAt(weekNum, day);
+    const occupied = (sec: number): boolean => dayCourses.some(
+      (c: GradCourse): boolean => sec >= c.beginSection && sec <= c.endSection()
+    );
+    if (occupied(section)) return;
+    let count: number = 1;
+    if (section < 12 && !occupied(section + 1)) {
+      count = 2;
+    }
+    this.openAddCourseModal(undefined, day, section, count, weekNum.toString());
+  }
+
+  private async restoreHistoryVersion(entry: TimetableHistoryEntry): Promise<void> {
+    GradHaptics.select();
+    const restored: GradTimetable | undefined = await GradStorage.getInstance().restoreTimetableHistory(entry.id);
+    if (restored !== undefined) {
+      this.showTimetableHistory = false;
+      await this.reloadAll(true);
+      this.getUIContext().getPromptAction().showToast({ message: '已恢复历史课表：' + restored.name });
+    }
   }
 
   private async cycleCourseColor(course: GradCourse): Promise<void> {
@@ -641,7 +719,7 @@ struct Home {
         break;
       }
     }
-    await GradStorage.getInstance().upsertTimetable(this.activeTimetable, true);
+    await GradStorage.getInstance().upsertTimetable(this.activeTimetable, true, '调整课程配色前备份', false);
     await this.reloadAll(false);
     this.getUIContext().getPromptAction().showToast({ message: '已切换课程卡片配色' });
   }
@@ -650,6 +728,7 @@ struct Home {
     this.showTimetableSettings = false;
     try {
       const pm: image.PixelMap = await this.getUIContext().getComponentSnapshot().get('timetable_capture_root');
+      this.releaseTimetableSnapshot();
       this.timetableSnapshot = pm;
       this.showSnapshotPreview = true;
     } catch (_) {
@@ -745,7 +824,8 @@ struct Home {
       tt.courses.push(c);
     }
     tt.updatedAt = Date.now();
-    await GradStorage.getInstance().upsertTimetable(tt, true);
+    await GradStorage.getInstance().upsertTimetable(tt, true,
+      this.editingCourseId.length > 0 ? '编辑课程前自动备份' : '手动添课前自动备份', false);
     const wasEdit: boolean = this.editingCourseId.length > 0;
     this.showAddCourse = false;
     this.editingCourseId = '';
@@ -760,12 +840,19 @@ struct Home {
     const set: Set<number> = new Set<number>();
     const segs: string[] = raw.replace(/\s/g, '').split(/[,，、]/);
     for (let i: number = 0; i < segs.length; i++) {
-      const m: RegExpExecArray | null = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(segs[i]);
+      const seg: string = segs[i].replace(/周$/, '');
+      const odd: boolean = seg.endsWith('单');
+      const even: boolean = seg.endsWith('双');
+      const clean: string = seg.replace(/[单双]$/, '');
+      const m: RegExpExecArray | null = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(clean);
       if (m !== null) {
         const a: number = Number(m[1]);
         const b: number = m[2] !== undefined ? Number(m[2]) : a;
         for (let w: number = a; w <= b && w <= 30; w++) {
-          if (w >= 1) set.add(w);
+          if (w < 1) continue;
+          if (odd && w % 2 === 0) continue;
+          if (even && w % 2 !== 0) continue;
+          set.add(w);
         }
       }
     }
@@ -821,7 +908,7 @@ struct Home {
       return;
     }
     this.activeTimetable.courses = this.activeTimetable.courses.filter((c: GradCourse): boolean => c.id !== courseId);
-    await GradStorage.getInstance().upsertTimetable(this.activeTimetable, true);
+    await GradStorage.getInstance().upsertTimetable(this.activeTimetable, true, '删除课程前自动备份', false);
     this.selectedCourse = undefined;
     await this.reloadAll(false);
     this.getUIContext().getPromptAction().showToast({ message: '已删除该课程' });
@@ -977,57 +1064,33 @@ struct Home {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      // 鸿蒙原生 Tabs 悬浮液态玻璃底栏：barPosition=End + barOverlap + 系统 ImmersiveMaterial + 物理弹簧切换
+      // 主内容 5 Tab 容器（barHeight=0 交由底部自定义 LiquidTabBar 承担液态透镜滑移 + 拖拽拉伸物理动效）
       Tabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsCtrl }) {
         TabContent() {
           this.todayTab();
         }
-        .tabBar(this.navTabItem({
-          index: 0, icon: $r('sys.symbol.sun_max'), activeIcon: $r('sys.symbol.sun_max'), label: '今日'
-        }));
 
         TabContent() {
           this.timetableTab();
         }
-        .tabBar(this.navTabItem({
-          index: 1, icon: $r('sys.symbol.calendar'), activeIcon: $r('sys.symbol.calendar'), label: '课表'
-        }));
 
         TabContent() {
-          Column() {
-            MarketIntelTab();
-          }
-          .width('100%')
-          .height('100%')
-          .padding({ bottom: this.bottomReserve() - 16 });
+          MarketIntelTab();
         }
-        .tabBar(this.navTabItem({
-          index: 2, icon: $r('sys.symbol.magnifyingglass'), activeIcon: $r('sys.symbol.magnifyingglass'), label: '校内'
-        }));
 
         TabContent() {
           this.academicTab();
         }
-        .tabBar(this.navTabItem({
-          index: 3, icon: $r('sys.symbol.graduationcap'), activeIcon: $r('sys.symbol.graduationcap'), label: '工作台'
-        }));
 
         TabContent() {
           this.mineTab();
         }
-        .tabBar(this.navTabItem({
-          index: 4, icon: $r('sys.symbol.person'), activeIcon: $r('sys.symbol.person_crop_circle_fill'), label: '我的'
-        }));
       }
       .vertical(false)
       .barPosition(BarPosition.End)
-      .barOverlap(true)
+      .barHeight(0)
       .scrollable(false)
       .animationCurve(GradTheme.springSmooth())
-      .barHeight(NAV_BAR_HEIGHT + 4)
-      .attributeModifier(new FloatingTabsModifier(
-        this.navBarInset, this.isDarkTheme(), this.appearance.liquidGlass
-      ))
       .onChange((index: number) => {
         if (this.currentTab !== index) {
           GradHaptics.tick();
@@ -1038,6 +1101,41 @@ struct Home {
       })
       .width('100%')
       .height('100%');
+
+      // 悬浮液态玻璃透镜底栏（支持点击弹簧滑移 + 手指横向拖扫 + 边界果冻拉伸）
+      LiquidTabBar({
+        items: HOME_TAB_DEFS,
+        currentIndex: this.currentTab,
+        isDark: this.isDarkTheme(),
+        liquidGlass: this.appearance.liquidGlass,
+        navBarInset: this.navBarInset,
+        onSelect: (index: number) => {
+          this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+            this.currentTab = index;
+          });
+          try {
+            this.tabsCtrl.changeIndex(index);
+          } catch (_) {
+          }
+        }
+      });
+
+      // 课表历史版本与一键恢复半模态
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet(this.showTimetableHistory, this.timetableHistorySheet(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          preferType: SheetType.BOTTOM,
+          enableFloatingDragBar: true,
+          maskColor: '#33000000',
+          systemMaterial: this.immersiveMaterial(true, true),
+          onDisappear: () => {
+            this.showTimetableHistory = false;
+          }
+        });
 
       // 鸿蒙原生沉浸光感半模态（bindSheet + systemMaterial）：毛玻璃折射、流光与弹簧转场
       Column()
@@ -1436,7 +1534,11 @@ struct Home {
                       Checkbox({ name: 'home_' + task.id })
                         .select(task.completed)
                         .selectedColor(GradTheme.PRIMARY)
-                        .onChange(() => { void this.toggleTask(task.id); });
+                        .onChange((checked: boolean) => {
+                          if (checked !== task.completed) {
+                            void this.toggleTask(task.id);
+                          }
+                        });
                       Text(task.category)
                         .fontSize(10)
                         .fontColor(GradTheme.PRIMARY)
@@ -1897,47 +1999,50 @@ struct Home {
   @Builder
   private timetableWeekPage(weekNum: number) {
     Column() {
-      // 星期表头行
-      Row() {
-        Text('节')
-          .fontSize(11)
-          .fontColor(GradTheme.TEXT_MUTED)
-          .width(TIME_COL_WIDTH)
-          .textAlign(TextAlign.Center);
+      // 星期表头行（使用外层 padding 替代 width('100%')+margin，修复横向溢出并与下方 7 列对齐）
+      Column() {
+        Row() {
+          Text('节')
+            .fontSize(11)
+            .fontColor(GradTheme.TEXT_MUTED)
+            .width(TIME_COL_WIDTH)
+            .textAlign(TextAlign.Center);
 
-        ForEach([1, 2, 3, 4, 5, 6, 7], (day: number) => {
-          Column({ space: 2 }) {
-            Text(WEEKDAY_SHORT[day - 1])
-              .fontSize(12)
-              .fontWeight(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
-                weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
-                FontWeight.Bold : FontWeight.Medium)
-              .fontColor(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
-                weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
-                GradTheme.PRIMARY : GradTheme.TEXT);
-            if (this.activeTimetable !== undefined && this.activeTimetable.startTimeMs > 0) {
-              Text((GradTimeUtils.dateOf(this.activeTimetable.startTimeMs, weekNum, day).getMonth() + 1).toString() +
-                '/' + GradTimeUtils.dateOf(this.activeTimetable.startTimeMs, weekNum, day).getDate().toString())
-                .fontSize(10.5)
+          ForEach([1, 2, 3, 4, 5, 6, 7], (day: number) => {
+            Column({ space: 2 }) {
+              Text(WEEKDAY_SHORT[day - 1])
+                .fontSize(12)
+                .fontWeight(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
+                  weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
+                  FontWeight.Bold : FontWeight.Medium)
                 .fontColor(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
                   weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
-                  GradTheme.PRIMARY : GradTheme.TEXT_MUTED);
+                  GradTheme.PRIMARY : GradTheme.TEXT);
+              if (this.activeTimetable !== undefined && this.activeTimetable.startTimeMs > 0) {
+                Text((GradTimeUtils.dateOf(this.activeTimetable.startTimeMs, weekNum, day).getMonth() + 1).toString() +
+                  '/' + GradTimeUtils.dateOf(this.activeTimetable.startTimeMs, weekNum, day).getDate().toString())
+                  .fontSize(10.5)
+                  .fontColor(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
+                    weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
+                    GradTheme.PRIMARY : GradTheme.TEXT_MUTED);
+              }
             }
-          }
-          .layoutWeight(1)
-          .padding({ top: 4, bottom: 4 })
-          .borderRadius(12)
-          .backgroundColor(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
-            weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
-            GradTheme.PRIMARY_SOFT : Color.Transparent)
-          .alignItems(HorizontalAlign.Center);
-        }, (day: number) => day.toString() + '_w' + weekNum.toString());
+            .layoutWeight(1)
+            .padding({ top: 4, bottom: 4 })
+            .borderRadius(12)
+            .backgroundColor(day === GradTimeUtils.dayOfWeek(this.nowMs) &&
+              weekNum === GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs) ?
+              GradTheme.PRIMARY_SOFT : Color.Transparent)
+            .alignItems(HorizontalAlign.Center);
+          }, (day: number) => day.toString() + '_w' + weekNum.toString());
+        }
+        .width('100%')
+        .padding({ top: 5, bottom: 5, right: 6 })
+        .borderRadius(16)
+        .glassCard();
       }
       .width('100%')
-      .padding({ top: 5, bottom: 5, right: 6 })
-      .margin({ left: 8, right: 8, bottom: 4 })
-      .borderRadius(16)
-      .glassCard();
+      .padding({ left: 8, right: 8, bottom: 4 });
 
       // 12 节主体（纵向原生弹簧滚动，横向手势自动交由外层 Swiper 接管）
       Scroll(this.scrollerForWeek(weekNum)) {
@@ -1964,20 +2069,27 @@ struct Home {
           }
           .width(TIME_COL_WIDTH);
 
-          // 7 天课程列
+          // 7 天课程列（支持长按任意空白课格直接添课或添加组会/个人日程）
           ForEach([1, 2, 3, 4, 5, 6, 7], (day: number) => {
             Stack({ alignContent: Alignment.TopStart }) {
-              if (this.appearance.timetableStyle === 'classic') {
-                Column() {
-                  ForEach(this.periods, (p: BellPeriod) => {
-                    Blank()
-                      .width('100%')
-                      .height(PERIOD_ROW_HEIGHT)
-                      .border({ width: { bottom: 0.5, left: 0.5 }, color: GradTheme.DIVIDER });
-                  }, (p: BellPeriod) => 'cgrid_' + day.toString() + '_' + p.index.toString());
-                }
-                .width('100%');
+              Column() {
+                ForEach(this.periods, (p: BellPeriod) => {
+                  Blank()
+                    .width('100%')
+                    .height(PERIOD_ROW_HEIGHT)
+                    .border(this.appearance.timetableStyle === 'classic' ?
+                      { width: { bottom: 0.5, left: 0.5 }, color: GradTheme.DIVIDER } : { width: 0 })
+                    .gesture(
+                      LongPressGesture({ repeat: false, duration: 380 })
+                        .onAction(() => {
+                          this.onLongPressEmptySlot(weekNum, day, p.index);
+                        })
+                    );
+                }, (p: BellPeriod) => 'slot_' + day.toString() + '_' + p.index.toString());
+              }
+              .width('100%');
 
+              if (this.appearance.timetableStyle === 'classic') {
                 ForEach(this.coursesInWeekAt(weekNum, day), (course: GradCourse) => {
                   this.classicCourseBlock(course, weekNum);
                 }, (course: GradCourse) => 'classic_' + course.id + '_w' + weekNum.toString() +
@@ -2334,6 +2446,17 @@ struct Home {
             });
             this.bentoActionCard('好友课表', 'HITA1 共同空闲', $r('sys.symbol.person_2_fill'), '#6D28D9', () => {
               this.openPage('pages/FriendTimetablePage');
+            });
+          }
+          .width('100%');
+
+          // v1.5.0 新增：校内办事查（213 条本部窗口/电话）+ 长江雨课堂作业双卡
+          Row({ space: 10 }) {
+            this.bentoActionCard('校内办事查', '24部门·213窗口秒拨', $r('sys.symbol.phone_fill'), '#0284C7', () => {
+              this.openPage('pages/CampusContactsPage');
+            });
+            this.bentoActionCard('长江雨课堂', '作业·测验·考试聚合', $r('sys.symbol.doc_plaintext'), '#B45309', () => {
+              this.openPage('pages/RainClassroomPage');
             });
           }
           .width('100%');
@@ -2942,6 +3065,17 @@ struct Home {
                 this.openImportModal('json');
               }
             });
+            this.actionRow({
+              title: '课表历史版本与一键恢复',
+              subtitle: this.timetableHistory.length > 0 ?
+                '已自动存档 ' + this.timetableHistory.length.toString() + ' 个历史快照，防止误改或同步覆盖' :
+                '每次教务同步或改课前自动备份最近 20 个版本',
+              divider: true,
+              onTap: () => {
+                GradHaptics.tick();
+                this.showTimetableHistory = true;
+              }
+            });
             if (this.activeTimetable !== undefined && this.activeTimetable.termCode.length > 0) {
               this.actionRow({
                 title: '按哈工大官方校历一键校准当前课表',
@@ -3075,7 +3209,7 @@ struct Home {
                 }
               });
               this.actionRow({
-                title: '关于工大研助手', subtitle: 'v1.4.0 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
+                title: '关于工大研助手', subtitle: 'v1.5.0 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
                   this.openPage('pages/AboutPage');
                 }
               });
@@ -3352,7 +3486,7 @@ struct Home {
               })
                 .width(52)
                 .height(52)
-                .color(GradTheme.capsuleStyle(course.name, course.colorIndex, this.appearance.colorSeed).accent)
+                .color(GradTheme.capsuleStyle(course.name, course.colorIndex, this.appearance.colorSeed, this.isDarkTheme()).accent)
                 .style({ strokeWidth: 5 });
               Text(this.selectedCourseProgress.label)
                 .fontSize(11)
@@ -3490,7 +3624,7 @@ struct Home {
               .fontWeight(FontWeight.Medium)
               .fontColor(GradTheme.TEXT_SECONDARY)
               .layoutWeight(1);
-            Text('哈尔滨校区')
+            Text(this.campusWeather?.campusName ?? '哈尔滨校区')
               .fontSize(11)
               .fontColor(GradTheme.TEXT_MUTED);
           }
@@ -3689,6 +3823,20 @@ struct Home {
             .onClick(() => {
               void this.captureTimetableSnapshot();
             });
+          Button('历史版本 (' + this.timetableHistory.length.toString() + ')')
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(GradTheme.TEXT)
+            .backgroundColor(GradTheme.SURFACE_ALT)
+            .borderRadius(12)
+            .onClick(() => {
+              this.showTimetableSettings = false;
+              setTimeout(() => {
+                this.showTimetableHistory = true;
+              }, 120);
+            });
           Button('好友共同空闲')
             .layoutWeight(1)
             .height(42)
@@ -3812,6 +3960,7 @@ struct Home {
         .backgroundColor('#B3000000')
         .onClick(() => {
           this.showSnapshotPreview = false;
+          this.releaseTimetableSnapshot();
         });
 
       Column({ space: 12 }) {
@@ -3849,10 +3998,11 @@ struct Home {
             .height(40)
             .fontSize(13)
             .fontColor(Color.White)
-            .backgroundColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
             .borderRadius(12)
             .onClick(() => {
               this.showSnapshotPreview = false;
+              this.releaseTimetableSnapshot();
             });
         }
         .width('100%');
@@ -3962,6 +4112,24 @@ struct Home {
           .height(42)
           .backgroundColor(GradTheme.SURFACE_ALT)
           .borderRadius(12);
+
+        if (this.editingCourseId.length === 0) {
+          Row({ space: 6 }) {
+            ForEach(PERSONAL_SCHEDULE_PRESETS, (preset: string) => {
+              Text(preset)
+                .fontSize(11.5)
+                .fontColor(this.addCourseName === preset ? Color.White : GradTheme.PRIMARY)
+                .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                .borderRadius(10)
+                .backgroundColor(this.addCourseName === preset ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
+                .onClick(() => {
+                  GradHaptics.tick();
+                  this.addCourseName = preset;
+                });
+            }, (preset: string) => preset);
+          }
+          .width('100%');
+        }
 
         Row({ space: 8 }) {
           TextInput({ placeholder: '地点（如：正心212）', text: this.addCourseRoom })
@@ -4128,6 +4296,93 @@ struct Home {
       .width('100%')
       .padding({ left: 18, right: 18, top: 10, bottom: 26 })
       .alignItems(HorizontalAlign.Start);
+  }
+
+  // ==================== 课表历史版本与恢复 Sheet ====================
+
+  @Builder
+  private timetableHistorySheet() {
+    Column({ space: 12 }) {
+      Row() {
+        Column({ space: 2 }) {
+          Text('课表历史版本恢复')
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT);
+          Text('每次教务同步或手改课表前自动存档（最多保留 20 版）')
+            .fontSize(11.5)
+            .fontColor(GradTheme.TEXT_SECONDARY);
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1);
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([GradTheme.TEXT_SECONDARY]);
+        }
+        .width(34)
+        .height(34)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .onClick(() => {
+          this.showTimetableHistory = false;
+        });
+      }
+      .width('100%');
+
+      if (this.timetableHistory.length === 0) {
+        Text('暂无历史快照。当你下次重新同步教务课表或修改/删除课程时，系统会自动保存一份回滚快照。')
+          .fontSize(13)
+          .fontColor(GradTheme.TEXT_SECONDARY)
+          .width('100%')
+          .padding(16)
+          .borderRadius(14)
+          .backgroundColor(GradTheme.SURFACE_ALT);
+      } else {
+        Scroll() {
+          Column({ space: 8 }) {
+            ForEach(this.timetableHistory, (entry: TimetableHistoryEntry) => {
+              Row({ space: 10 }) {
+                Column({ space: 3 }) {
+                  Text(entry.timetableName + '（' + entry.snapshot.courses.length.toString() + ' 门课）')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(GradTheme.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis });
+                  Text(entry.reason + ' · ' + GradTimeUtils.formatDateYMD(entry.savedAt))
+                    .fontSize(11.5)
+                    .fontColor(GradTheme.TEXT_SECONDARY);
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start);
+
+                Button('恢复')
+                  .height(32)
+                  .padding({ left: 12, right: 12 })
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+                  .backgroundColor(GradTheme.PRIMARY_FILL)
+                  .borderRadius(10)
+                  .onClick(() => {
+                    void this.restoreHistoryVersion(entry);
+                  });
+              }
+              .width('100%')
+              .padding(12)
+              .borderRadius(14)
+              .backgroundColor(GradTheme.SURFACE_ALT);
+            }, (entry: TimetableHistoryEntry) => entry.id);
+          }
+        }
+        .constraintSize({ maxHeight: 360 })
+        .scrollBar(BarState.Off);
+      }
+    }
+    .width('100%')
+    .padding({ left: 18, right: 18, top: 10, bottom: 26 })
+    .alignItems(HorizontalAlign.Start);
   }
 
   // ==================== 首次启动隐私政策同意弹窗 ====================

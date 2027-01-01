@@ -6,6 +6,7 @@ import { GradNoticeItem, GradPortalItem } from '../common/model/GradModels';
 import { GradStorage } from '../common/store/GradStorage';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
+import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { GradNoticeService } from '../feature/campus/GradNoticeService';
 import { GradProfileConfig, ResearchHubHelper } from '../feature/research/ResearchHubModels';
 
@@ -109,17 +110,22 @@ struct NoticePortalPage {
       .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 10 })
       .backgroundColor(GradTheme.SURFACE);
 
-      // Apple HIG Recessed Segmented Control
-      Row({ space: 4 }) {
-        this.segmentBtn(1, '硕博常用入口');
-        this.segmentBtn(0, '研院与校内速览');
+      // 液态玻璃弹簧透镜分段控制器（修复 width+margin 横向溢出）
+      Column() {
+        LiquidSegmentedControl({
+          labels: ['硕博常用入口', '研院与校内速览'],
+          selectedIndex: this.activeSegment === 1 ? 0 : 1,
+          isDark: this.isDarkTheme(),
+          onSelect: (idx: number) => {
+            this.activeSegment = idx === 0 ? 1 : 0;
+            if (this.activeSegment === 0 && this.notices.length === 0) {
+              void this.loadNotices();
+            }
+          }
+        });
       }
       .width('100%')
-      .padding(3)
-      .margin({ left: 16, right: 16, top: 8, bottom: 6 })
-      .backgroundColor(GradTheme.SURFACE_ALT)
-      .border({ width: 0.6, color: GradTheme.DIVIDER })
-      .borderRadius(12);
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 });
 
       if (this.activeSegment === 0) {
         Row({ space: 8 }) {

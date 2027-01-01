@@ -331,7 +331,7 @@ export class ResearchHubHelper {
   /** 根据培养类别与常驻基地，推荐需要开启的官方情报源 ID（与 MarketModels.ets 对齐）。 */
   static recommendedMarketSourceIds(profile: GradProfileConfig): string[] {
     const out: string[] = [
-      'hitgs_tzgg', 'hitgs_cultivate', 'hitgs_degree', 'hitgs_award'
+      'hitgs_notice', 'hitgs_cultivate', 'hitgs_degree', 'hitgs_award'
     ];
     if (ResearchHubHelper.isPhdOrSpecial(profile.track)) {
       out.push('hitgs_academic', 'off_hitcam', 'off_keyan');

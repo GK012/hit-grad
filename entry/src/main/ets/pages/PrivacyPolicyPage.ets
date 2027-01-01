@@ -9,15 +9,18 @@ import {
   ComplianceSection
 } from '../common/compliance/ComplianceContent';
 import { GradStorage } from '../common/store/GradStorage';
-import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradTheme';
+import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
+import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 
 @Entry
 @Component
 struct PrivacyPolicyPage {
   @StorageProp(STATUS_BAR_KEY) statusBarInset: number = 38;
   @StorageProp(NAV_BAR_KEY) navBarInset: number = 24;
+  @StorageProp(SYSTEM_DARK_KEY) systemIsDark: boolean = false;
   @State activeTab: number = 0; // 0=隐私政策, 1=用户协议
   @State canRevoke: boolean = false;
+  @State themeMode: string = 'system';
 
   async aboutToAppear(): Promise<void> {
     const params: Object | undefined = this.getUIContext().getRouter().getParams();
@@ -89,9 +92,15 @@ struct PrivacyPolicyPage {
       .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 12 })
       .backgroundColor(GradTheme.SURFACE);
 
-      Row({ space: 8 }) {
-        this.tabButton(0, '隐私政策');
-        this.tabButton(1, '用户协议');
+      Column() {
+        LiquidSegmentedControl({
+          labels: ['隐私政策', '用户协议'],
+          selectedIndex: this.activeTab,
+          isDark: GradTheme.resolveIsDark(this.themeMode, this.systemIsDark),
+          onSelect: (idx: number) => {
+            this.activeTab = idx;
+          }
+        });
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 12 })
@@ -177,7 +186,7 @@ struct PrivacyPolicyPage {
       .height(36)
       .layoutWeight(1)
       .borderRadius(10)
-      .backgroundColor(this.activeTab === index ? GradTheme.PRIMARY : GradTheme.SURFACE_ALT)
+      .backgroundColor(this.activeTab === index ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT)
       .onClick(() => {
         this.activeTab = index;
       });

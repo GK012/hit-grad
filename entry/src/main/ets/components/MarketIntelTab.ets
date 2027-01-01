@@ -35,8 +35,9 @@ import {
   ResearchHubHelper,
   ResearchHubState
 } from '../feature/research/ResearchHubModels';
-import { DATA_REVISION_KEY, GradTheme, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
+import { DATA_REVISION_KEY, GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
+import { LiquidSegmentedControl } from './LiquidSegmentedControl';
 import { MarketIntelService, MarketParseResult } from '../feature/market/MarketIntelService';
 import {
   ArticleTextResult,
@@ -82,6 +83,7 @@ class BasicLazyDataSource<T> implements IDataSource {
 @Component
 export struct MarketIntelTab {
   @StorageProp(STATUS_BAR_KEY) statusBarInset: number = 38;
+  @StorageProp(NAV_BAR_KEY) navBarInset: number = 24;
   @StorageProp(DATA_REVISION_KEY) @Watch('onStorageChanged') dataRevision: number = 0;
   @StorageProp(SYSTEM_DARK_KEY) systemIsDark: boolean = false;
 
@@ -135,8 +137,20 @@ export struct MarketIntelTab {
 
   private autoFetchedNotices: boolean = false;
   private autoFetchedJobs: boolean = false;
+  private searchReqGen: number = 0;
+  private detailReqGen: number = 0;
+  private blurTimer: number = -1;
   private noticeDataSource: BasicLazyDataSource<MarketIntelItem> = new BasicLazyDataSource<MarketIntelItem>();
   private jobDataSource: BasicLazyDataSource<HitJobItem> = new BasicLazyDataSource<HitJobItem>();
+
+  aboutToDisappear(): void {
+    if (this.blurTimer !== -1) {
+      clearTimeout(this.blurTimer);
+      this.blurTimer = -1;
+    }
+    this.searchReqGen++;
+    this.detailReqGen++;
+  }
 
   private isDarkTheme(): boolean {
     return GradTheme.resolveIsDark(this.appearance.themeMode, this.systemIsDark);
@@ -307,15 +321,16 @@ export struct MarketIntelTab {
       return;
     }
     this.searchInput = q;
-    if (this.searchingOfficial) {
-      return;
-    }
+    const reqGen: number = ++this.searchReqGen;
     this.searchingOfficial = true;
     this.setStatus('正在检索哈工大官方网站并自动读取候选正文...');
     try {
       const res: OfficialSearchResult = await PublicFeedFetcher.searchHitOfficial(
         q, this.noticeItems, this.jobItems
       );
+      if (reqGen !== this.searchReqGen) {
+        return;
+      }
       this.searchResult = res;
       this.setStatus(res.statusNote, false);
 
@@ -323,23 +338,26 @@ export struct MarketIntelTab {
       const shouldRunAi: boolean = (forceAi || this.config.enableAiSearch) &&
         this.config.hasAiReady() && res.citations.length > 0;
       if (shouldRunAi) {
-        await this.enhanceSearchResultWithAi(res);
+        await this.enhanceSearchResultWithAi(res, reqGen);
       } else if (forceAi && !this.config.hasAiReady()) {
         this.showToast('已返回纯官方检索结果；如需 AI 自动读正文总结，请在设置中填写 API Key');
       }
     } catch (e) {
+      if (reqGen !== this.searchReqGen) {
+        return;
+      }
       const msg: string = e instanceof Error ? e.message : '官方检索失败，请检查网络';
       this.setStatus(msg, true);
       this.showToast(msg);
     } finally {
-      this.searchingOfficial = false;
+      if (reqGen === this.searchReqGen) {
+        this.searchingOfficial = false;
+      }
     }
   }
 
-  private async enhanceSearchResultWithAi(current: OfficialSearchResult): Promise<void> {
-    if (this.searchingAiAnswer) {
-      return;
-    }
+  private async enhanceSearchResultWithAi(current: OfficialSearchResult, reqGen?: number): Promise<void> {
+    const token: number = reqGen !== undefined ? reqGen : ++this.searchReqGen;
     if (!this.config.hasAiReady()) {
       this.openPage('pages/MarketSettingsPage');
       this.showToast('请先配置 API Key 以解锁 AI 原文精准总结');
@@ -349,7 +367,9 @@ export struct MarketIntelTab {
     this.setStatus('正在由 ' + this.config.model + ' 研读官方正文并生成带引用结论...');
     try {
       const enriched: OfficialSearchResult = await MarketIntelService.answerOfficialQueryWithAi(current, this.config);
-      // 重新赋值以触发 ArkUI 响应式刷新
+      if (token !== this.searchReqGen) {
+        return;
+      }
       const updated: OfficialSearchResult = new OfficialSearchResult();
       updated.query = enriched.query;
       updated.usedAi = enriched.usedAi;
@@ -363,14 +383,22 @@ export struct MarketIntelTab {
       this.searchResult = updated;
       this.setStatus('已完成官方原文 AI 精准检索（基于 ' + updated.citations.length.toString() + ' 篇官网原文）', false);
     } catch (e) {
+      if (token !== this.searchReqGen) {
+        return;
+      }
       const msg: string = e instanceof Error ? e.message : 'AI 原文总结失败（下方仍保留纯官方检索结果）';
       this.setStatus(msg, true);
     } finally {
-      this.searchingAiAnswer = false;
+      if (token === this.searchReqGen) {
+        this.searchingAiAnswer = false;
+      }
     }
   }
 
   private clearSearch(): void {
+    this.searchReqGen++;
+    this.searchingOfficial = false;
+    this.searchingAiAnswer = false;
     this.searchInput = '';
     this.searchResult = undefined;
     this.statusTip = '';
@@ -379,20 +407,26 @@ export struct MarketIntelTab {
   // ==================== 单篇官方通知 / 招聘正文阅读与 AI 划重点 ====================
 
   private async openOfficialDetail(title: string, source: string, date: string, url: string, fallbackSummary: string): Promise<void> {
+    const reqGen: number = ++this.detailReqGen;
     this.detailTitle = title;
     this.detailSource = source;
     this.detailDate = date;
     this.detailUrl = url;
     this.detailPlainText = fallbackSummary;
     this.detailDigest = undefined;
+    this.detailAiLoading = false;
     this.showDetailModal = true;
 
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      this.detailLoadingText = false;
       return;
     }
     this.detailLoadingText = true;
     try {
       const res: ArticleTextResult = await PublicFeedFetcher.fetchArticleFullText(url);
+      if (reqGen !== this.detailReqGen) {
+        return;
+      }
       if (res.plainText.length > 20) {
         this.detailPlainText = res.plainText;
       }
@@ -400,7 +434,9 @@ export struct MarketIntelTab {
         this.detailDate = res.publishedAt;
       }
     } finally {
-      this.detailLoadingText = false;
+      if (reqGen === this.detailReqGen) {
+        this.detailLoadingText = false;
+      }
     }
   }
 
@@ -748,7 +784,7 @@ export struct MarketIntelTab {
           .height('100%')
           .cachedCount(6)
           .contentStartOffset(8)
-          .contentEndOffset(26)
+          .contentEndOffset(this.navBarInset + 86)
           .padding({ left: 16, right: 16 })
           .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .scrollBar(BarState.Off);
@@ -855,14 +891,25 @@ export struct MarketIntelTab {
             .backgroundColor(Color.Transparent)
             .padding({ left: 2, right: 4 })
             .onFocus(() => {
+              if (this.blurTimer !== -1) {
+                clearTimeout(this.blurTimer);
+                this.blurTimer = -1;
+              }
               this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
                 this.searchFocused = true;
               });
             })
             .onBlur(() => {
-              this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
-                this.searchFocused = false;
-              });
+              // 延时 180ms 收起热词栏，避免点选预设热词时 onBlur 抢先销毁按钮导致点击失效
+              if (this.blurTimer !== -1) {
+                clearTimeout(this.blurTimer);
+              }
+              this.blurTimer = setTimeout(() => {
+                this.blurTimer = -1;
+                this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+                  this.searchFocused = false;
+                });
+              }, 180);
             })
             .onChange((v: string) => {
               this.searchInput = v;
@@ -938,19 +985,26 @@ export struct MarketIntelTab {
     .backgroundColor(GradTheme.BG);
   }
 
-  /** Apple HIG Segmented Control：单一凹槽轨道 + 抬升选中胶囊，克制且无暗黑刺眼蓝块 */
+  /** 液态玻璃弹簧透镜分段控制器（修复 width+margin 横向溢出） */
   @Builder
   private channelSwitchBar() {
-    Row({ space: 4 }) {
-      this.channelTabBtn(0, '校内官方通知', this.noticeItems.length.toString());
-      this.channelTabBtn(1, '就业查询', this.jobItems.length.toString());
+    Column() {
+      LiquidSegmentedControl({
+        labels: [
+          this.noticeItems.length > 0 ? ('校内官方通知 (' + this.noticeItems.length.toString() + ')') : '校内官方通知',
+          this.jobItems.length > 0 ? ('就业查询 (' + this.jobItems.length.toString() + ')') : '就业查询'
+        ],
+        selectedIndex: this.activeChannel,
+        isDark: this.isDarkTheme(),
+        onSelect: (idx: number) => {
+          this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+            this.switchChannel(idx);
+          });
+        }
+      });
     }
     .width('100%')
-    .padding(3)
-    .margin({ left: 16, right: 16, top: 2, bottom: 6 })
-    .backgroundColor(GradTheme.SURFACE_ALT)
-    .border({ width: 0.6, color: GradTheme.DIVIDER })
-    .borderRadius(13);
+    .padding({ left: 16, right: 16, top: 2, bottom: 6 });
   }
 
   @Builder
@@ -1123,7 +1177,7 @@ export struct MarketIntelTab {
                 .fontSize(11)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Color.White)
-                .backgroundColor(cit.itemType === 'job' ? '#059669' : GradTheme.PRIMARY)
+                .backgroundColor(cit.itemType === 'job' ? '#059669' : GradTheme.PRIMARY_FILL)
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(6);
 
@@ -1905,7 +1959,7 @@ export struct MarketIntelTab {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
+          .backgroundColor(GradTheme.PRIMARY_FILL)
           .borderRadius(12)
           .clickEffect(GradTheme.lightPressFeedback())
           .enabled(this.detailUrl.length > 0)

@@ -181,8 +181,18 @@ struct CampusCardPage {
     }
 
     this.configureWebCookies();
-    this.webCtrl = new webview.WebviewController();
+    const alreadyMounted: boolean = this.phase === 'portal' ||
+      (this.phase === 'ready' && this.session?.demoMode !== true);
+    if (!alreadyMounted) {
+      this.webCtrl = new webview.WebviewController();
+    }
     this.phase = 'portal';
+    if (alreadyMounted) {
+      try {
+        this.webCtrl.loadUrl(BENBU_PORTAL_HOME);
+      } catch (_) {
+      }
+    }
     if (forcePortal) {
       this.balanceHint = '请在下方本部校园门户完成统一认证，认证后自动读取校园卡余额与流水';
     }

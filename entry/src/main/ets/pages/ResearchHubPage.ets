@@ -13,6 +13,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { GradStorage } from '../common/store/GradStorage';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
+import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { GradCalendarService, GradCalendarSyncResult } from '../feature/calendar/GradCalendarService';
 import {
   AcademicTalkItem,
@@ -206,7 +207,15 @@ struct ResearchHubPage {
           }
         }
         this.hub.milestones[i].checklist = list.slice();
-        this.selectedMilestone = this.hub.milestones[i];
+        const cloned: CultivationMilestone = new CultivationMilestone();
+        cloned.id = this.hub.milestones[i].id;
+        cloned.title = this.hub.milestones[i].title;
+        cloned.stage = this.hub.milestones[i].stage;
+        cloned.status = this.hub.milestones[i].status;
+        cloned.targetDateYmd = this.hub.milestones[i].targetDateYmd;
+        cloned.note = this.hub.milestones[i].note;
+        cloned.checklist = this.hub.milestones[i].checklist.slice();
+        this.selectedMilestone = cloned;
         break;
       }
     }
@@ -526,19 +535,22 @@ struct ResearchHubPage {
         .padding({ left: 16, right: 16, top: this.statusBarInset + 8, bottom: 10 })
         .backgroundColor(GradTheme.SURFACE);
 
-        // Apple HIG 4-Segment Recessed Control
-        Row({ space: 4 }) {
-          this.tabBtn(0, '培养轴');
-          this.tabBtn(1, '报告');
-          this.tabBtn(2, '成果DDL');
-          this.tabBtn(3, '实践报销');
+        // 液态玻璃 4 段弹簧透镜控制器（修复 width+margin 横向溢出）
+        Column() {
+          LiquidSegmentedControl({
+            labels: ['培养轴', '报告', '成果DDL', '实践报销'],
+            selectedIndex: this.activeTab,
+            isDark: this.isDarkTheme(),
+            compact: true,
+            onSelect: (idx: number) => {
+              this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+                this.activeTab = idx;
+              });
+            }
+          });
         }
         .width('100%')
-        .padding(3)
-        .margin({ left: 16, right: 16, top: 8, bottom: 6 })
-        .backgroundColor(GradTheme.SURFACE_ALT)
-        .border({ width: 0.6, color: GradTheme.DIVIDER })
-        .borderRadius(12);
+        .padding({ left: 16, right: 16, top: 8, bottom: 6 });
 
         Scroll() {
           Column({ space: 12 }) {

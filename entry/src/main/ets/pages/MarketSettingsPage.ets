@@ -48,10 +48,13 @@ struct MarketSettingsPage {
   @State showAdvanced: boolean = false;
   @State statusTip: string = '';
 
+  private existingConfig: MarketAiConfig = new MarketAiConfig();
+
   async aboutToAppear(): Promise<void> {
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     const cfg: MarketAiConfig = await GradStorage.getInstance().loadMarketConfig();
+    this.existingConfig = cfg;
     this.enabledSourceIds = cfg.enabledSourceIds.slice();
     this.hideRoutineNotices = cfg.hideRoutineNotices;
     this.enableAiSearch = cfg.enableAiSearch;
@@ -201,6 +204,10 @@ struct MarketSettingsPage {
 
   private buildConfig(): MarketAiConfig {
     const cfg: MarketAiConfig = new MarketAiConfig();
+    cfg.feedUrl = this.existingConfig.feedUrl;
+    cfg.feedAuthHeader = this.existingConfig.feedAuthHeader;
+    cfg.marketWebUrl = this.existingConfig.marketWebUrl;
+    cfg.jobMajorKeywords = this.existingConfig.jobMajorKeywords.slice();
     cfg.enabledSourceIds = this.enabledSourceIds.length > 0 ? this.enabledSourceIds.slice() : getDefaultEnabledSourceIds();
     cfg.hideRoutineNotices = this.hideRoutineNotices;
     cfg.enableAiSearch = this.enableAiSearch;
@@ -209,7 +216,6 @@ struct MarketSettingsPage {
     cfg.model = this.model.trim().length > 0 ? this.model.trim() : 'deepseek-chat';
     cfg.customPromptHint = this.customPromptHint.trim();
     cfg.customRssUrls = this.parseCustomUrls(this.customRssText);
-    cfg.jobMajorKeywords = [];
     cfg.jobMasterOnly = this.jobMasterOnly;
     cfg.watchKeywords = MarketIntelService.parseKeywordsInput(this.keywordsText);
     return cfg;
@@ -279,7 +285,7 @@ struct MarketSettingsPage {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
+          .backgroundColor(GradTheme.PRIMARY_FILL)
           .borderRadius(10)
           .onClick(() => {
             void this.saveConfig(false);
@@ -406,7 +412,7 @@ struct MarketSettingsPage {
                 Text(preset.name)
                   .fontSize(12)
                   .fontColor(this.baseUrl === preset.baseUrl ? Color.White : GradTheme.PRIMARY)
-                  .backgroundColor(this.baseUrl === preset.baseUrl ? GradTheme.PRIMARY : GradTheme.PRIMARY_SOFT)
+                  .backgroundColor(this.baseUrl === preset.baseUrl ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(999)
                   .onClick(() => {
@@ -646,7 +652,7 @@ struct MarketSettingsPage {
               Text((this.isSourceOn(src.id) ? '✓ ' : '+ ') + src.name)
                 .fontSize(12)
                 .fontColor(this.isSourceOn(src.id) ? Color.White : GradTheme.TEXT_SECONDARY)
-                .backgroundColor(this.isSourceOn(src.id) ? GradTheme.PRIMARY : GradTheme.SURFACE_ALT)
+                .backgroundColor(this.isSourceOn(src.id) ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT)
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                 .borderRadius(999)
                 .onClick(() => this.toggleSource(src.id));

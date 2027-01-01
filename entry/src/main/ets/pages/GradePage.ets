@@ -9,6 +9,7 @@ import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY } from '../common/theme/GradThem
 import { GradHaptics } from '../common/util/GradHaptics';
 import { GradEasUrls } from '../feature/eas/GradEasConfig';
 import { GradCreditCategory, GradEasError, GradEasErrorKind, GradEasService, GradGradeSummary } from '../feature/eas/GradEasService';
+import { GradeAnalysis, GradeChangeItem, GradeDistribution, ScoreBandBucket, TermTrendPoint } from '../feature/eas/GradeAnalysis';
 import { GradHttpClient } from '../feature/eas/GradHttpClient';
 
 @Entry
@@ -26,9 +27,15 @@ struct GradePage {
   @State gpaText: string = '--';
   @State creditsText: string = '0';
   @State coursesText: string = '0';
-  @State totalCreditsVal: number = 0;
+  @State allTotalCredits: number = 0;
   @State creditGoal: number = 32;
   @State creditCategories: GradCreditCategory[] = [];
+  @State distribution: GradeDistribution = new GradeDistribution();
+  @State selectedBand: number = -1;
+  @State trendPoints: TermTrendPoint[] = [];
+  @State trendWeighted: boolean = true;
+  @State gradeChanges: GradeChangeItem[] = [];
+  @State searchKeyword: string = '';
   @State showGoalEditor: boolean = false;
   @State goalDraft: string = '32';
   @State appearance: GradAppearanceConfig = new GradAppearanceConfig();
@@ -89,7 +96,11 @@ struct GradePage {
     this.goalDraft = this.creditGoal.toString();
     this.session = await GradStorage.getInstance().loadSession();
     const cached: GradGradeResult | undefined = await GradStorage.getInstance().loadGradesCache();
+    const prevCached: GradGradeResult | undefined = await GradStorage.getInstance().loadPreviousGradesCache();
     if (cached !== undefined && cached.items.length > 0) {
+      if (prevCached !== undefined && prevCached.items.length > 0) {
+        this.gradeChanges = GradeAnalysis.diffGrades(prevCached.items, cached.items);
+      }
       this.applyItems(cached.items);
     }
     if (this.session !== undefined && this.session.isLoggedIn()) {
@@ -157,18 +168,36 @@ struct GradePage {
   }
 
   private filterVisible(): void {
-    if (this.selectedFilter === '全部学期') {
-      this.visibleItems = this.allItems;
-    } else {
-      this.visibleItems = this.allItems.filter((g: GradGradeItem): boolean => g.termName === this.selectedFilter);
+    let list: GradGradeItem[] = this.selectedFilter === '全部学期' ?
+      this.allItems :
+      this.allItems.filter((g: GradGradeItem): boolean => g.termName === this.selectedFilter);
+    const kw: string = this.searchKeyword.trim().toLowerCase();
+    if (kw.length > 0) {
+      list = list.filter((g: GradGradeItem): boolean =>
+        g.courseName.toLowerCase().includes(kw) ||
+        g.courseProperty.toLowerCase().includes(kw) ||
+        g.termName.toLowerCase().includes(kw)
+      );
     }
+    this.distribution = GradeAnalysis.computeDistribution(list);
+    if (this.selectedBand >= 0) {
+      list = list.filter((g: GradGradeItem): boolean => GradeAnalysis.bandIndexOf(g) === this.selectedBand);
+    }
+    this.visibleItems = list;
     const summary: GradGradeSummary = GradEasService.computeGradeSummary(this.visibleItems);
+    const allSummary: GradGradeSummary = GradEasService.computeGradeSummary(this.allItems);
     this.avgText = summary.weightedAvg > 0 ? summary.weightedAvg.toFixed(2) : '--';
     this.gpaText = summary.weightedGpa > 0 ? summary.weightedGpa.toFixed(2) : '--';
     this.creditsText = summary.totalCredits.toString();
-    this.totalCreditsVal = summary.totalCredits;
+    this.allTotalCredits = allSummary.totalCredits;
     this.coursesText = summary.totalCourses.toString();
     this.creditCategories = GradEasService.computeCreditBreakdown(this.allItems);
+    this.trendPoints = GradeAnalysis.computeTermTrend(this.allItems);
+  }
+
+  private changeBadgeFor(item: GradGradeItem): GradeChangeItem | undefined {
+    const key: string = GradeAnalysis.courseIdentity(item);
+    return this.gradeChanges.find((c: GradeChangeItem): boolean => c.courseKey === key);
   }
 
   private async saveCreditGoal(target: number): Promise<void> {
@@ -230,6 +259,8 @@ struct GradePage {
       if (generation !== this.webGeneration) {
         return;
       }
+      const prevItems: GradGradeItem[] = this.allItems.slice();
+      this.gradeChanges = GradeAnalysis.diffGrades(prevItems, res.items);
       this.applyItems(res.items);
       await GradStorage.getInstance().saveSession(this.session);
       await GradStorage.getInstance().saveGradesCache(res);
@@ -367,6 +398,8 @@ struct GradePage {
 
     this.closeWebBridge();
     this.errorMsg = '';
+    const prevItems: GradGradeItem[] = this.allItems.slice();
+    this.gradeChanges = GradeAnalysis.diffGrades(prevItems, items);
     this.applyItems(items);
     const result: GradGradeResult = new GradGradeResult();
     result.items = items;
@@ -636,7 +669,56 @@ struct GradePage {
             .backgroundColor(GradTheme.PRIMARY_FILL)
             .borderRadius(18);
 
-            // 毕业学分进度与分类统计（支持硕士 32 / 博士 18 / 自定义目标）
+            // 学业变动提示卡（自动检测新出成绩或分数更正）
+            if (this.gradeChanges.length > 0) {
+              Column({ space: 6 }) {
+                Row() {
+                  Text('检测到 ' + this.gradeChanges.length.toString() + ' 项成绩变动')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(GradTheme.SUCCESS)
+                    .layoutWeight(1);
+                  Text('知道了')
+                    .fontSize(12)
+                    .fontColor(GradTheme.TEXT_SECONDARY)
+                    .onClick(() => {
+                      GradHaptics.tick();
+                      this.gradeChanges = [];
+                    });
+                }
+                .width('100%');
+
+                ForEach(this.gradeChanges.slice(0, 4), (chg: GradeChangeItem) => {
+                  Row({ space: 8 }) {
+                    Text(chg.label)
+                      .fontSize(10.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Color.White)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .borderRadius(6)
+                      .backgroundColor(chg.label === '新成绩' ? GradTheme.SUCCESS : GradTheme.WARNING);
+                    Text(chg.courseName)
+                      .fontSize(12.5)
+                      .fontColor(GradTheme.TEXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1);
+                    Text(chg.detail)
+                      .fontSize(12.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(GradTheme.PRIMARY);
+                  }
+                  .width('100%');
+                }, (chg: GradeChangeItem) => chg.courseKey + '_' + chg.detail);
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor(GradTheme.SUCCESS_BG)
+              .borderRadius(16)
+              .alignItems(HorizontalAlign.Start);
+            }
+
+            // 毕业学分进度与分类统计（支持硕士 32 / 博士 14 / 直博 38 / 自定义目标）
             Column({ space: 10 }) {
               Row() {
                 Column({ space: 2 }) {
@@ -644,13 +726,29 @@ struct GradePage {
                     .fontSize(14.5)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(GradTheme.TEXT);
-                  Text('总已修 ' + GradEasService.computeGradeSummary(this.allItems).totalCredits.toString() +
+                  Text('总已修 ' + this.allTotalCredits.toString() +
                     ' / 目标 ' + this.creditGoal.toString() + ' 学分')
                     .fontSize(12)
                     .fontColor(GradTheme.TEXT_SECONDARY);
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1);
+
+                Button('教学评价')
+                  .height(34)
+                  .padding({ left: 10, right: 10 })
+                  .margin({ right: 6 })
+                  .fontSize(12)
+                  .fontColor(GradTheme.TEXT_SECONDARY)
+                  .backgroundColor(GradTheme.SURFACE_ALT)
+                  .borderRadius(12)
+                  .onClick(() => {
+                    GradHaptics.tick();
+                    this.getUIContext().getRouter().pushUrl({
+                      url: 'pages/WebBrowserPage',
+                      params: { 'title': '研究生课程评价', 'url': GradEasUrls.GCOURSE_BASE + '/' }
+                    }).catch(() => {});
+                  });
 
                 Button('设置目标')
                   .height(34)
@@ -660,6 +758,7 @@ struct GradePage {
                   .backgroundColor(GradTheme.PRIMARY_SOFT)
                   .borderRadius(12)
                   .onClick(() => {
+                    GradHaptics.tick();
                     this.goalDraft = this.creditGoal.toString();
                     this.showGoalEditor = !this.showGoalEditor;
                   });
@@ -667,7 +766,7 @@ struct GradePage {
               .width('100%');
 
               Progress({
-                value: Math.min(this.creditGoal, GradEasService.computeGradeSummary(this.allItems).totalCredits),
+                value: Math.min(this.creditGoal, this.allTotalCredits),
                 total: Math.max(1, this.creditGoal),
                 type: ProgressType.Linear
               })
@@ -678,8 +777,8 @@ struct GradePage {
 
               if (this.showGoalEditor) {
                 Column({ space: 8 }) {
-                  Row({ space: 8 }) {
-                    Button('硕士 32 学分')
+                  Row({ space: 6 }) {
+                    Button('硕士 32')
                       .height(34)
                       .layoutWeight(1)
                       .fontSize(12)
@@ -687,14 +786,22 @@ struct GradePage {
                       .backgroundColor(this.creditGoal === 32 ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
                       .borderRadius(10)
                       .onClick(() => { void this.saveCreditGoal(32); });
-                    Button('博士 18 学分')
+                    Button('博士 14')
                       .height(34)
                       .layoutWeight(1)
                       .fontSize(12)
-                      .fontColor(this.creditGoal === 18 ? Color.White : GradTheme.PRIMARY)
-                      .backgroundColor(this.creditGoal === 18 ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
+                      .fontColor(this.creditGoal === 14 ? Color.White : GradTheme.PRIMARY)
+                      .backgroundColor(this.creditGoal === 14 ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
                       .borderRadius(10)
-                      .onClick(() => { void this.saveCreditGoal(18); });
+                      .onClick(() => { void this.saveCreditGoal(14); });
+                    Button('直博 38')
+                      .height(34)
+                      .layoutWeight(1)
+                      .fontSize(12)
+                      .fontColor(this.creditGoal === 38 ? Color.White : GradTheme.PRIMARY)
+                      .backgroundColor(this.creditGoal === 38 ? GradTheme.PRIMARY_FILL : GradTheme.PRIMARY_SOFT)
+                      .borderRadius(10)
+                      .onClick(() => { void this.saveCreditGoal(38); });
                   }
                   .width('100%');
 
@@ -749,6 +856,148 @@ struct GradePage {
             .border({ width: 0.6, color: GradTheme.DIVIDER })
             .alignItems(HorizontalAlign.Start);
 
+            // 成绩分布直方图（点击任意分数段筛选对应课程）
+            if (this.distribution.counted > 0) {
+              Column({ space: 10 }) {
+                Row() {
+                  Text('成绩分布')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(GradTheme.TEXT)
+                    .layoutWeight(1);
+                  if (this.selectedBand >= 0) {
+                    Text('清除分段筛选')
+                      .fontSize(12)
+                      .fontColor(GradTheme.PRIMARY)
+                      .onClick(() => {
+                        GradHaptics.tick();
+                        this.selectedBand = -1;
+                        this.filterVisible();
+                      });
+                  } else {
+                    Text('点击柱条按分段筛选 · 共 ' + this.distribution.counted.toString() + ' 门百分制')
+                      .fontSize(11)
+                      .fontColor(GradTheme.TEXT_MUTED);
+                  }
+                }
+                .width('100%');
+
+                Row({ space: 10 }) {
+                  ForEach(this.distribution.bands, (band: ScoreBandBucket) => {
+                    Column({ space: 4 }) {
+                      Text(band.count.toString())
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.selectedBand === band.index ? GradTheme.PRIMARY : GradTheme.TEXT);
+                      Column() {
+                        Blank().layoutWeight(1);
+                        Column()
+                          .width('100%')
+                          .height(band.count > 0 ?
+                            Math.max(8, Math.round((band.count / Math.max(1, this.distribution.maxCount)) * 56)) : 4)
+                          .borderRadius(6)
+                          .backgroundColor(this.selectedBand === band.index || this.selectedBand < 0 ?
+                            band.color : GradTheme.DIVIDER);
+                      }
+                      .width(34)
+                      .height(60)
+                      .justifyContent(FlexAlign.End);
+
+                      Text(band.label)
+                        .fontSize(11)
+                        .fontWeight(this.selectedBand === band.index ? FontWeight.Bold : FontWeight.Medium)
+                        .fontColor(this.selectedBand === band.index ? GradTheme.PRIMARY : GradTheme.TEXT_SECONDARY);
+                    }
+                    .layoutWeight(1)
+                    .padding({ top: 6, bottom: 6 })
+                    .borderRadius(10)
+                    .backgroundColor(this.selectedBand === band.index ? GradTheme.PRIMARY_SOFT : Color.Transparent)
+                    .onClick(() => {
+                      GradHaptics.tick();
+                      this.selectedBand = this.selectedBand === band.index ? -1 : band.index;
+                      this.filterVisible();
+                    });
+                  }, (band: ScoreBandBucket) => band.index.toString() + '_' + band.count.toString() + '_' + this.selectedBand.toString());
+                }
+                .width('100%');
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor(GradTheme.SURFACE)
+              .borderRadius(16)
+              .border({ width: 0.6, color: GradTheme.DIVIDER });
+            }
+
+            // 跨学期均分趋势图（>= 2 个学期时展示）
+            if (this.trendPoints.length >= 2) {
+              Column({ space: 10 }) {
+                Row() {
+                  Text('学期均分趋势')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(GradTheme.TEXT)
+                    .layoutWeight(1);
+                  Text(this.trendWeighted ? '学分加权' : '算术均分')
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(GradTheme.PRIMARY)
+                    .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                    .borderRadius(10)
+                    .backgroundColor(GradTheme.PRIMARY_SOFT)
+                    .onClick(() => {
+                      GradHaptics.tick();
+                      this.trendWeighted = !this.trendWeighted;
+                    });
+                }
+                .width('100%');
+
+                Row({ space: 8 }) {
+                  ForEach(this.trendPoints, (pt: TermTrendPoint) => {
+                    Column({ space: 4 }) {
+                      Text((this.trendWeighted ? pt.weightedAvg : pt.arithmeticAvg).toFixed(1))
+                        .fontSize(11.5)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(GradTheme.PRIMARY);
+                      Column() {
+                        Blank().layoutWeight(1);
+                        Column()
+                          .width(24)
+                          .height(Math.max(10, Math.round((((this.trendWeighted ? pt.weightedAvg : pt.arithmeticAvg) - 50) / 50) * 56)))
+                          .borderRadius(6)
+                          .backgroundColor(GradTheme.PRIMARY_FILL);
+                      }
+                      .height(60)
+                      .justifyContent(FlexAlign.End);
+                      Text(pt.shortLabel)
+                        .fontSize(11)
+                        .fontColor(GradTheme.TEXT_SECONDARY);
+                    }
+                    .layoutWeight(1);
+                  }, (pt: TermTrendPoint) => pt.termKey + '_' + (this.trendWeighted ? 'w' : 'a'));
+                }
+                .width('100%');
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor(GradTheme.SURFACE)
+              .borderRadius(16)
+              .border({ width: 0.6, color: GradTheme.DIVIDER });
+            }
+
+            // 跨学期课程搜索框
+            if (this.allItems.length > 0) {
+              TextInput({ placeholder: '搜索课程名称 / 性质 / 学期…', text: this.searchKeyword })
+                .height(38)
+                .fontSize(13)
+                .backgroundColor(GradTheme.SURFACE)
+                .border({ width: 0.6, color: GradTheme.DIVIDER })
+                .borderRadius(12)
+                .onChange((v: string) => {
+                  this.searchKeyword = v;
+                  this.filterVisible();
+                });
+            }
+
             // 学期筛选条
             if (this.termFilters.length > 1) {
               Scroll() {
@@ -761,6 +1010,7 @@ struct GradePage {
                       .borderRadius(16)
                       .backgroundColor(this.selectedFilter === label ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE)
                       .onClick(() => {
+                        GradHaptics.tick();
                         this.selectedFilter = label;
                         this.filterVisible();
                       });
@@ -863,10 +1113,25 @@ struct GradePage {
               ForEach(this.visibleItems, (item: GradGradeItem, idx: number) => {
                 Row({ space: 12 }) {
                   Column({ space: 4 }) {
-                    Text(item.courseName)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(GradTheme.TEXT);
+                    Row({ space: 6 }) {
+                      Text(item.courseName)
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(GradTheme.TEXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1);
+                      if (this.changeBadgeFor(item) !== undefined) {
+                        Text(this.changeBadgeFor(item)!.label)
+                          .fontSize(10)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(Color.White)
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(6)
+                          .backgroundColor(this.changeBadgeFor(item)!.label === '新成绩' ? GradTheme.SUCCESS : GradTheme.WARNING);
+                      }
+                    }
+                    .width('100%');
                     Text([
                       item.termName,
                       item.credit > 0 ? item.credit.toString() + ' 学分' : '',
@@ -889,7 +1154,7 @@ struct GradePage {
                 .padding(14)
                 .backgroundColor(GradTheme.SURFACE)
                 .borderRadius(12);
-              }, (item: GradGradeItem, idx: number) => idx.toString() + '_' + item.courseName);
+              }, (item: GradGradeItem, idx: number) => idx.toString() + '_' + item.courseName + '_' + item.termName + '_' + item.scoreText);
             }
 
             Blank().height(this.navBarInset + 20);

@@ -133,6 +133,15 @@ export class GradTimetable {
   updatedAt: number = Date.now();
 }
 
+export class TimetableHistoryEntry {
+  id: string = generateId('hist');
+  timetableId: string = '';
+  timetableName: string = '';
+  reason: string = '';
+  savedAt: number = Date.now();
+  snapshot: GradTimetable = new GradTimetable();
+}
+
 export class GradGradeItem {
   courseName: string = '';
   courseCode: string = '';

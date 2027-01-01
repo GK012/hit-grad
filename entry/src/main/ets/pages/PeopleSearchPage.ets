@@ -114,27 +114,36 @@ struct PeopleSearchPage {
     }
   }
 
+  private searchReqGen: number = 0;
+  private detailReqGen: number = 0;
+
   private async runSearch(): Promise<void> {
-    if (this.searching) return;
+    const reqGen: number = ++this.searchReqGen;
     this.searching = true;
     this.hasSearched = true;
     try {
-      this.results = await HitPeopleService.searchPeople(
+      const res: HitPersonCard[] = await HitPeopleService.searchPeople(
         this.queryText,
         this.selectedDeptId,
         this.selectedTitle,
         this.sortByBrowse,
         this.isDemoMode
       );
+      if (reqGen !== this.searchReqGen) return;
+      this.results = res;
     } catch (_) {
+      if (reqGen !== this.searchReqGen) return;
       this.results = [];
     } finally {
-      this.searching = false;
+      if (reqGen === this.searchReqGen) {
+        this.searching = false;
+      }
     }
   }
 
   private async openPerson(card: HitPersonCard): Promise<void> {
     GradHaptics.tick();
+    const reqGen: number = ++this.detailReqGen;
     this.selectedCard = card;
     this.detailSubTab = 0;
     this.personDetail = undefined;
@@ -147,15 +156,19 @@ struct PeopleSearchPage {
     this.detailLoading = true;
     try {
       const detail: HitPersonDetail = await HitPeopleService.fetchPersonDetail(card, this.isDemoMode);
+      if (reqGen !== this.detailReqGen) return;
       this.personDetail = detail;
       this.aiReport = HitPeopleService.buildLocalSummary(detail);
     } catch (_) {
+      if (reqGen !== this.detailReqGen) return;
       const fallback: HitPersonDetail = new HitPersonDetail();
       fallback.card = card;
       this.personDetail = fallback;
       this.aiReport = HitPeopleService.buildLocalSummary(fallback);
     } finally {
-      this.detailLoading = false;
+      if (reqGen === this.detailReqGen) {
+        this.detailLoading = false;
+      }
     }
   }
 
@@ -167,6 +180,7 @@ struct PeopleSearchPage {
       this.getUIContext().getRouter().pushUrl({ url: 'pages/MarketSettingsPage' });
       return;
     }
+    const reqGen: number = this.detailReqGen;
     GradHaptics.tick();
     this.aiAnalyzing = true;
     this.aiError = '';
@@ -176,17 +190,22 @@ struct PeopleSearchPage {
         this.aiConfig,
         ResearchHubHelper.profileBadgeText(this.profile)
       );
+      if (reqGen !== this.detailReqGen) return;
       this.aiReport = report;
       GradHaptics.select();
     } catch (e) {
+      if (reqGen !== this.detailReqGen) return;
       this.aiError = e instanceof Error ? e.message : String(e);
     } finally {
-      this.aiAnalyzing = false;
+      if (reqGen === this.detailReqGen) {
+        this.aiAnalyzing = false;
+      }
     }
   }
 
   private async runWebIntelRetrieval(): Promise<void> {
     if (this.personDetail === undefined || this.webIntelLoading) return;
+    const reqGen: number = this.detailReqGen;
     GradHaptics.tick();
     this.detailSubTab = 1;
     this.webIntelLoading = true;
@@ -198,12 +217,16 @@ struct PeopleSearchPage {
         ResearchHubHelper.profileBadgeText(this.profile),
         this.isDemoMode
       );
+      if (reqGen !== this.detailReqGen) return;
       this.webIntelReport = report;
       GradHaptics.select();
     } catch (e) {
+      if (reqGen !== this.detailReqGen) return;
       this.webIntelError = e instanceof Error ? e.message : String(e);
     } finally {
-      this.webIntelLoading = false;
+      if (reqGen === this.detailReqGen) {
+        this.webIntelLoading = false;
+      }
     }
   }
 

@@ -24,6 +24,8 @@ import {
   SYSTEM_DARK_KEY
 } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
+import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
+import { GradCalendarService, GradCalendarSyncResult } from '../feature/calendar/GradCalendarService';
 import { HitBuildingInfo, HitCampusMap } from '../feature/campus/HitCampusMap';
 import { SmartScheduleDraft, SmartScheduleParser } from '../feature/campus/SmartScheduleParser';
 
@@ -46,12 +48,14 @@ struct ExamTaskPage {
   @State appearance: GradAppearanceConfig = new GradAppearanceConfig();
   @State aiConfig: MarketAiConfig = new MarketAiConfig();
 
-  // 一句话 / 粘贴通知智能录入
+  // 一句话 / 粘贴通知智能录入（支持单条自动填表 + 长通知批量提取）
   @State showSmartPanel: boolean = false;
   @State smartInputText: string = '';
   @State smartParsing: boolean = false;
   @State smartStatusTip: string = '';
   @State smartUsedAi: boolean = false;
+  @State batchDrafts: SmartScheduleDraft[] = [];
+  @State batchSelected: boolean[] = [];
 
   // 新增待办表单
   @State showAddTask: boolean = false;
@@ -88,9 +92,45 @@ struct ExamTaskPage {
   private async reload(): Promise<void> {
     const store: GradStorage = GradStorage.getInstance();
     this.tasks = await store.loadTasks();
-    this.exams = await store.loadExams();
+    this.exams = this.sortExams(await store.loadExams());
     this.appearance = await store.loadAppearance();
     this.aiConfig = await store.loadMarketConfig();
+  }
+
+  private parseLocalDateMs(dateText: string): number {
+    const m: RegExpExecArray | null = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(dateText.trim());
+    if (m !== null) {
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 9, 0, 0).getTime();
+    }
+    const parsed: number = Date.parse(dateText);
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  }
+
+  private sortExams(list: GradExamItem[]): GradExamItem[] {
+    const nowStart: number = new Date().setHours(0, 0, 0, 0);
+    return list.slice().sort((a: GradExamItem, b: GradExamItem): number => {
+      const ta: number = a.timestampMs > 0 ? a.timestampMs : this.parseLocalDateMs(a.dateText);
+      const tb: number = b.timestampMs > 0 ? b.timestampMs : this.parseLocalDateMs(b.dateText);
+      const aPast: boolean = ta < nowStart;
+      const bPast: boolean = tb < nowStart;
+      if (aPast !== bPast) return aPast ? 1 : -1;
+      return ta - tb;
+    });
+  }
+
+  private async addExamToCalendar(exam: GradExamItem): Promise<void> {
+    if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(exam.dateText.trim())) {
+      this.getUIContext().getPromptAction().showToast({ message: '该考试缺少标准日期（YYYY-MM-DD）' });
+      return;
+    }
+    GradHaptics.tick();
+    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const desc: string = [exam.timeText, exam.location, exam.seat ? '座位 ' + exam.seat : '', exam.note]
+      .filter((s: string): boolean => s.length > 0).join(' · ');
+    const res: GradCalendarSyncResult = await GradCalendarService.addSingleDeadlineEvent(
+      ctx, '考试：' + exam.courseName, exam.dateText.trim(), desc
+    );
+    this.getUIContext().getPromptAction().showToast({ message: res.message });
   }
 
   private pasteSmartText(): void {
@@ -116,11 +156,23 @@ struct ExamTaskPage {
     }
     if (this.smartParsing) return;
     this.smartParsing = true;
+    this.batchDrafts = [];
+    this.batchSelected = [];
     this.smartStatusTip = this.aiConfig.hasAiReady() ? '正在调用 BYOK AI 解析…' : '正在本地智能解析…';
     try {
-      const draft: SmartScheduleDraft = await SmartScheduleParser.parseWithAiOrLocal(
-        raw, this.aiConfig, Date.now(), ''
+      const list: SmartScheduleDraft[] = await SmartScheduleParser.parseBatchWithAiOrLocal(
+        raw, this.aiConfig, Date.now()
       );
+      if (list.length >= 2) {
+        this.smartUsedAi = list[0].usedAi;
+        this.batchDrafts = list;
+        this.batchSelected = list.map((): boolean => true);
+        this.smartStatusTip = (this.smartUsedAi ? 'BYOK AI' : '本地规则') + '已提取 ' + list.length.toString() + ' 条日程，勾选后可一键批量保存';
+        GradHaptics.select();
+        return;
+      }
+      const draft: SmartScheduleDraft = list.length === 1 ? list[0] :
+        await SmartScheduleParser.parseWithAiOrLocal(raw, this.aiConfig, Date.now(), '');
       this.smartUsedAi = draft.usedAi;
       this.smartStatusTip = draft.summaryTip;
 
@@ -151,6 +203,62 @@ struct ExamTaskPage {
     } finally {
       this.smartParsing = false;
     }
+  }
+
+  private async saveSelectedBatchDrafts(): Promise<void> {
+    let addedTasks: number = 0;
+    let addedExams: number = 0;
+    const nextTasks: GradTaskItem[] = this.tasks.slice();
+    const nextExams: GradExamItem[] = this.exams.slice();
+    for (let i: number = 0; i < this.batchDrafts.length; i++) {
+      if (!this.batchSelected[i]) continue;
+      const d: SmartScheduleDraft = this.batchDrafts[i];
+      if (d.kind === 'exam') {
+        const ex: GradExamItem = new GradExamItem();
+        ex.id = generateId('exam');
+        ex.courseName = d.title;
+        ex.dateText = d.dateText;
+        ex.timeText = d.timeText;
+        ex.location = d.location;
+        ex.seat = d.seat;
+        ex.note = d.note;
+        ex.timestampMs = this.parseLocalDateMs(d.dateText);
+        nextExams.unshift(ex);
+        addedExams++;
+      } else {
+        const tk: GradTaskItem = new GradTaskItem();
+        tk.id = generateId('task');
+        tk.title = d.title;
+        tk.category = d.category;
+        tk.dueText = [d.dateText, d.timeText].filter((s: string): boolean => s.length > 0).join(' ');
+        tk.note = [d.location, d.note].filter((s: string): boolean => s.length > 0).join(' · ');
+        tk.completed = false;
+        tk.createdAt = Date.now();
+        nextTasks.unshift(tk);
+        addedTasks++;
+      }
+    }
+    if (addedTasks === 0 && addedExams === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '请至少勾选一条提取结果' });
+      return;
+    }
+    if (addedTasks > 0) {
+      this.tasks = nextTasks;
+      await GradStorage.getInstance().saveTasks(nextTasks);
+    }
+    if (addedExams > 0) {
+      this.exams = this.sortExams(nextExams);
+      await GradStorage.getInstance().saveExams(this.exams);
+    }
+    this.batchDrafts = [];
+    this.batchSelected = [];
+    this.smartInputText = '';
+    this.smartStatusTip = '';
+    this.showSmartPanel = false;
+    GradHaptics.success();
+    this.getUIContext().getPromptAction().showToast({
+      message: '已批量保存 ' + addedTasks.toString() + ' 项待办、' + addedExams.toString() + ' 场考试'
+    });
   }
 
   private async navigateExamLocation(location: string): Promise<void> {
@@ -236,9 +344,8 @@ struct ExamTaskPage {
     item.location = this.newExamLocation.trim();
     item.seat = this.newExamSeat.trim();
     item.note = this.newExamNote.trim();
-    const parsedTs: number = Date.parse(item.dateText);
-    item.timestampMs = Number.isFinite(parsedTs) ? parsedTs : Date.now();
-    const next: GradExamItem[] = [item, ...this.exams];
+    item.timestampMs = this.parseLocalDateMs(item.dateText);
+    const next: GradExamItem[] = this.sortExams([item, ...this.exams]);
     this.exams = next;
     await GradStorage.getInstance().saveExams(next);
     GradHaptics.success();
@@ -378,7 +485,7 @@ struct ExamTaskPage {
             .height(32)
             .padding({ left: 10, right: 10 })
             .fontColor(Color.White)
-            .backgroundColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
             .borderRadius(16)
             .clickEffect(GradTheme.lightPressFeedback())
             .onClick(() => {
@@ -394,10 +501,21 @@ struct ExamTaskPage {
         .width('100%')
         .padding({ left: 14, right: 14, top: this.statusBarInset + 8, bottom: 10 });
 
-        // 分段切换胶囊条
-        Row({ space: 8 }) {
-          this.segmentBtn(0, '科研与学习待办 (' + this.tasks.filter((t: GradTaskItem): boolean => !t.completed).length.toString() + ')');
-          this.segmentBtn(1, '考试安排 (' + this.exams.length.toString() + ')');
+        // 液态玻璃弹簧透镜分段控制器
+        Column() {
+          LiquidSegmentedControl({
+            labels: [
+              '科研与学习待办 (' + this.tasks.filter((t: GradTaskItem): boolean => !t.completed).length.toString() + ')',
+              '考试安排 (' + this.exams.length.toString() + ')'
+            ],
+            selectedIndex: this.activeSegment,
+            isDark: this.isDarkTheme(),
+            onSelect: (idx: number) => {
+              this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+                this.activeSegment = idx;
+              });
+            }
+          });
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 10 });
@@ -426,8 +544,10 @@ struct ExamTaskPage {
                     Checkbox({ name: task.id })
                       .select(task.completed)
                       .selectedColor(GradTheme.PRIMARY)
-                      .onChange(() => {
-                        void this.toggleTask(task.id);
+                      .onChange((checked: boolean) => {
+                        if (checked !== task.completed) {
+                          void this.toggleTask(task.id);
+                        }
                       });
 
                     Column({ space: 4 }) {
@@ -464,7 +584,7 @@ struct ExamTaskPage {
                   .borderRadius(16);
                 }
                 .swipeAction({ end: { builder: () => { this.taskSwipeActions(task); } } });
-              }, (task: GradTaskItem) => task.id + '_' + String(task.completed));
+              }, (task: GradTaskItem) => task.id);
               ListItem() {
                 Text('向左滑动条目可快捷完成或删除')
                   .fontSize(11)
@@ -510,19 +630,34 @@ struct ExamTaskPage {
                     .layoutWeight(1)
                     .alignItems(HorizontalAlign.Start);
 
-                    if (exam.location.length > 0 && HitCampusMap.matchBuilding(exam.location) !== undefined) {
-                      Text('📍 导航')
-                        .fontSize(11)
-                        .fontColor(GradTheme.PRIMARY)
-                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                        .borderRadius(12)
-                        .backgroundColor(GradTheme.PRIMARY_SOFT)
-                        .clickEffect(GradTheme.lightPressFeedback())
-                        .onClick(() => {
-                          GradHaptics.tick();
-                          void this.navigateExamLocation(exam.location);
-                        });
+                    Column({ space: 6 }) {
+                      if (exam.location.length > 0 && HitCampusMap.matchBuilding(exam.location) !== undefined) {
+                        Text('📍 导航')
+                          .fontSize(11)
+                          .fontColor(GradTheme.PRIMARY)
+                          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                          .borderRadius(12)
+                          .backgroundColor(GradTheme.PRIMARY_SOFT)
+                          .clickEffect(GradTheme.lightPressFeedback())
+                          .onClick(() => {
+                            GradHaptics.tick();
+                            void this.navigateExamLocation(exam.location);
+                          });
+                      }
+                      if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(exam.dateText.trim())) {
+                        Text('📅 写日历')
+                          .fontSize(11)
+                          .fontColor(GradTheme.TEXT_SECONDARY)
+                          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                          .borderRadius(12)
+                          .backgroundColor(GradTheme.SURFACE_ALT)
+                          .clickEffect(GradTheme.lightPressFeedback())
+                          .onClick(() => {
+                            void this.addExamToCalendar(exam);
+                          });
+                      }
                     }
+                    .alignItems(HorizontalAlign.End);
                   }
                   .width('100%')
                   .padding(14)
@@ -636,7 +771,7 @@ struct ExamTaskPage {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
+          .backgroundColor(GradTheme.PRIMARY_FILL)
           .borderRadius(12)
           .enabled(!this.smartParsing)
           .onClick(() => {
@@ -644,6 +779,65 @@ struct ExamTaskPage {
           });
       }
       .width('100%');
+
+      // 批量多条目提取确认区
+      if (this.batchDrafts.length >= 2) {
+        Column({ space: 6 }) {
+          ForEach(this.batchDrafts, (d: SmartScheduleDraft, idx: number) => {
+            Row({ space: 8 }) {
+              Checkbox({ name: 'batch_' + idx.toString() })
+                .select(this.batchSelected[idx] === true)
+                .selectedColor(GradTheme.PRIMARY)
+                .onChange((checked: boolean) => {
+                  const next: boolean[] = this.batchSelected.slice();
+                  next[idx] = checked;
+                  this.batchSelected = next;
+                });
+              Column({ space: 2 }) {
+                Row({ space: 6 }) {
+                  Text(d.kind === 'exam' ? '考试' : d.category)
+                    .fontSize(10)
+                    .fontColor(d.kind === 'exam' ? GradTheme.DANGER : GradTheme.PRIMARY)
+                    .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                    .borderRadius(5)
+                    .backgroundColor(d.kind === 'exam' ? GradTheme.DANGER_BG : GradTheme.PRIMARY_SOFT);
+                  Text(d.title)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(GradTheme.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1);
+                }
+                .width('100%');
+                Text([d.dateText, d.timeText, d.location].filter((s: string): boolean => s.length > 0).join(' · ') || '待补充时间')
+                  .fontSize(11)
+                  .fontColor(GradTheme.TEXT_SECONDARY);
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start);
+            }
+            .width('100%')
+            .padding(8)
+            .borderRadius(10)
+            .backgroundColor(GradTheme.SURFACE_ALT);
+          }, (d: SmartScheduleDraft, idx: number) => idx.toString() + '_' + d.title);
+
+          Button('批量保存已选 (' + this.batchSelected.filter((b: boolean): boolean => b).length.toString() + ' 项)')
+            .width('100%')
+            .height(38)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
+            .borderRadius(12)
+            .onClick(() => {
+              void this.saveSelectedBatchDrafts();
+            });
+        }
+        .width('100%')
+        .padding({ top: 4 });
+      }
     }
     .width('100%')
     .padding(14)
@@ -670,7 +864,7 @@ struct ExamTaskPage {
         .fontSize(14)
         .fontWeight(FontWeight.Medium)
         .fontColor(Color.White)
-        .backgroundColor(GradTheme.PRIMARY)
+        .backgroundColor(GradTheme.PRIMARY_FILL)
         .borderRadius(21)
         .onClick(() => {
           this.showSmartPanel = true;
@@ -737,7 +931,7 @@ struct ExamTaskPage {
             .fontColor(this.newTaskCategory === cat ? Color.White : GradTheme.TEXT_SECONDARY)
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .borderRadius(12)
-            .backgroundColor(this.newTaskCategory === cat ? GradTheme.PRIMARY : GradTheme.SURFACE_ALT)
+            .backgroundColor(this.newTaskCategory === cat ? GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT)
             .onClick(() => {
               this.newTaskCategory = cat;
             });
@@ -774,7 +968,7 @@ struct ExamTaskPage {
           .layoutWeight(1)
           .height(40)
           .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
+          .backgroundColor(GradTheme.PRIMARY_FILL)
           .onClick(() => { void this.addTask(); });
       }
       .width('100%');
@@ -844,7 +1038,7 @@ struct ExamTaskPage {
           .layoutWeight(1)
           .height(40)
           .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY)
+          .backgroundColor(GradTheme.PRIMARY_FILL)
           .onClick(() => { void this.addExam(); });
       }
       .width('100%');

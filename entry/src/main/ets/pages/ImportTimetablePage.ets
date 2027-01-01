@@ -390,7 +390,7 @@ struct ImportTimetablePage {
             .fontSize(13)
             .height(32)
             .fontColor(Color.White)
-            .backgroundColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
             .onClick(() => {
               void this.extractTimetableFromWebView();
             });
@@ -549,7 +549,7 @@ struct ImportTimetablePage {
                 .fontSize(16)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Color.White)
-                .backgroundColor(GradTheme.PRIMARY)
+                .backgroundColor(GradTheme.PRIMARY_FILL)
                 .borderRadius(14)
                 .enabled(!this.importing)
                 .onClick(() => {
@@ -588,7 +588,7 @@ struct ImportTimetablePage {
                     .height(44)
                     .fontSize(15)
                     .fontColor(Color.White)
-                    .backgroundColor(GradTheme.PRIMARY)
+                    .backgroundColor(GradTheme.PRIMARY_FILL)
                     .borderRadius(12)
                     .onClick(() => {
                       this.getUIContext().getRouter().pushUrl({ url: 'pages/GradLoginPage' });
@@ -610,7 +610,7 @@ struct ImportTimetablePage {
                       .height(40)
                       .fontSize(13)
                       .fontColor(Color.White)
-                      .backgroundColor(GradTheme.PRIMARY)
+                      .backgroundColor(GradTheme.PRIMARY_FILL)
                       .borderRadius(10)
                       .onClick(() => {
                         this.getUIContext().getRouter().pushUrl({ url: 'pages/GradLoginPage' });

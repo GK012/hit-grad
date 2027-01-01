@@ -8,7 +8,7 @@
  */
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { GradAppearanceConfig, GradSession, GradTimetable } from '../common/model/GradModels';
+import { generateId, GradAppearanceConfig, GradCourse, GradSession, GradTimetable } from '../common/model/GradModels';
 import { GradStorage } from '../common/store/GradStorage';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
@@ -213,6 +213,37 @@ struct FriendTimetablePage {
     }
   }
 
+  private async scheduleJointStudy(slot: FriendSlot): Promise<void> {
+    if (this.activeTimetable === undefined) return;
+    const span: FriendSlot[] = this.selectedConsecutive.length > 0 ? this.selectedConsecutive : [slot];
+    const first: FriendSlot = span[0];
+    const last: FriendSlot = span[span.length - 1];
+    const names: string[] = this.friends
+      .filter((f: SavedFriendEntry): boolean => this.checkedIds.indexOf(f.shareId) >= 0)
+      .map((f: SavedFriendEntry): string => f.nickname);
+    const title: string = names.length > 0 ? ('共同自习 / 讨论（' + names.slice(0, 2).join('、') + '）') : '共同自习 / 讨论';
+    const course: GradCourse = new GradCourse();
+    course.id = generateId('study');
+    course.name = title;
+    course.classroom = '待定教室';
+    course.teacher = names.join('、');
+    course.dayOfWeek = first.day;
+    course.beginSection = first.period;
+    course.sectionCount = Math.max(1, Math.min(12 - first.period + 1, last.period - first.period + 1));
+    course.weeks = [this.week];
+    course.manual = true;
+    this.activeTimetable.courses.push(course);
+    this.activeTimetable.updatedAt = Date.now();
+    await GradStorage.getInstance().upsertTimetable(this.activeTimetable, true, '添加共同自习前备份', false);
+    const invite: string = '【约自习/讨论邀请】第' + this.week.toString() + '周 周' + WEEKDAY_SHORT[first.day - 1] +
+      ' 第' + first.period.toString() + '-' + last.period.toString() + '节（' +
+      GradFriendProtocol.formatClock(first.from) + '–' + GradFriendProtocol.formatClock(last.to) +
+      '）' + (names.length > 0 ? '，参与：' + names.join('、') : '');
+    this.copyText(invite, '已写入本周课表并复制邀请文案');
+    GradHaptics.success();
+    await this.loadAll();
+  }
+
   private confirmRemoveFriend(entry: SavedFriendEntry): void {
     GradHaptics.warning();
     this.getUIContext().showAlertDialog({
@@ -324,22 +355,29 @@ struct FriendTimetablePage {
                     Text(entry.nickname)
                       .fontSize(13)
                       .fontWeight(this.checkedIds.indexOf(entry.shareId) >= 0 ? FontWeight.Bold : FontWeight.Regular)
-                      .fontColor(this.checkedIds.indexOf(entry.shareId) >= 0 ? Color.White : GradTheme.TEXT);
-                    SymbolGlyph($r('sys.symbol.xmark'))
-                      .fontSize(11)
-                      .fontColor([this.checkedIds.indexOf(entry.shareId) >= 0 ? '#E6FFFFFF' : GradTheme.TEXT_MUTED])
+                      .fontColor(this.checkedIds.indexOf(entry.shareId) >= 0 ? Color.White : GradTheme.TEXT)
+                      .padding({ left: 12, right: 4, top: 7, bottom: 7 })
                       .onClick(() => {
-                        this.confirmRemoveFriend(entry);
+                        this.toggleFriend(entry.shareId);
                       });
+                    Stack() {
+                      SymbolGlyph($r('sys.symbol.xmark'))
+                        .fontSize(11)
+                        .fontColor([this.checkedIds.indexOf(entry.shareId) >= 0 ? '#E6FFFFFF' : GradTheme.TEXT_MUTED]);
+                    }
+                    .width(26)
+                    .height(26)
+                    .borderRadius(13)
+                    .accessibilityText('移除' + entry.nickname)
+                    .onClick(() => {
+                      this.confirmRemoveFriend(entry);
+                    });
                   }
-                  .height(34)
-                  .padding({ left: 12, right: 10 })
-                  .borderRadius(17)
+                  .height(36)
+                  .padding({ right: 4 })
+                  .borderRadius(18)
                   .backgroundColor(this.checkedIds.indexOf(entry.shareId) >= 0 ?
-                    GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT)
-                  .onClick(() => {
-                    this.toggleFriend(entry.shareId);
-                  });
+                    GradTheme.PRIMARY_FILL : GradTheme.SURFACE_ALT);
                 }, (entry: SavedFriendEntry) => entry.shareId + '_' + entry.nickname);
               }
               .width('100%');
@@ -586,20 +624,34 @@ struct FriendTimetablePage {
           .fontSize(13)
           .fontColor(GradTheme.SUCCESS);
 
-        Button('打开本部场地课表查空教室')
-          .width('100%')
-          .height(40)
-          .fontSize(13.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .backgroundColor(GradTheme.PRIMARY_FILL)
-          .borderRadius(12)
-          .onClick(() => {
-            this.getUIContext().getRouter().pushUrl({
-              url: 'pages/WebBrowserPage',
-              params: { title: '本部场地课表', url: GradEasUrls.GCOURSE_CLASSROOM_PAGE }
+        Row({ space: 8 }) {
+          Button('发起自习并入课表')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
+            .borderRadius(12)
+            .onClick(() => {
+              void this.scheduleJointStudy(slot);
             });
-          });
+          Button('查空教室')
+            .height(40)
+            .padding({ left: 14, right: 14 })
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(GradTheme.PRIMARY)
+            .backgroundColor(GradTheme.PRIMARY_SOFT)
+            .borderRadius(12)
+            .onClick(() => {
+              this.getUIContext().getRouter().pushUrl({
+                url: 'pages/WebBrowserPage',
+                params: { title: '本部场地课表', url: GradEasUrls.GCOURSE_CLASSROOM_PAGE }
+              });
+            });
+        }
+        .width('100%');
       } else {
         if (slot.busy.length > 0) {
           Text('有课成员：' + slot.busy.join('、'))

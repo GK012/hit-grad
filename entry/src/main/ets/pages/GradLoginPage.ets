@@ -308,7 +308,7 @@ struct GradLoginPage {
         .textAlign(TextAlign.Center)
         .borderRadius(9)
         .backgroundColor(this.stepDone(idx) ? GradTheme.SUCCESS :
-          (this.stepActive(idx) ? GradTheme.PRIMARY : GradTheme.DIVIDER));
+          (this.stepActive(idx) ? GradTheme.PRIMARY_FILL : GradTheme.DIVIDER));
       Text(label)
         .fontSize(12)
         .fontWeight(this.stepActive(idx) ? FontWeight.Medium : FontWeight.Regular)

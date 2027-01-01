@@ -11,7 +11,8 @@ import {
   GradGradeResult,
   GradSession,
   GradTaskItem,
-  GradTimetable
+  GradTimetable,
+  TimetableHistoryEntry
 } from '../model/GradModels';
 import {
   HitJobItem,
@@ -58,6 +59,8 @@ const KEY_ACTIVE_TT_ID: string = 'grad_active_tt_id_v1';
 const KEY_EXAMS: string = 'grad_exams_v1';
 const KEY_TASKS: string = 'grad_tasks_v1';
 const KEY_GRADES_CACHE: string = 'grad_grades_cache_v1';
+const KEY_PREV_GRADES_CACHE: string = 'grad_prev_grades_cache_v1';
+const KEY_TIMETABLE_HISTORY: string = 'grad_timetable_history_v1';
 const KEY_PRIVACY_ACCEPTED: string = 'grad_privacy_accepted_v1';
 const KEY_MARKET_CONFIG: string = 'grad_market_config_v1';
 const KEY_MARKET_ITEMS: string = 'grad_campus_notices_v2';
@@ -315,16 +318,23 @@ export class GradStorage {
     return found ?? list[0];
   }
 
-  async upsertTimetable(tt: GradTimetable, setActive: boolean = true): Promise<void> {
+  async upsertTimetable(tt: GradTimetable, setActive: boolean = true,
+    historyReason: string = '课表更新前自动备份', preserveOldManual: boolean = true): Promise<void> {
     const list: GradTimetable[] = await this.loadTimetables();
     let replaced: boolean = false;
     for (let i: number = 0; i < list.length; i++) {
       if (list[i].id === tt.id || (tt.termCode.length > 0 && list[i].termCode === tt.termCode)) {
-        // 保留原有手动添加的课程
-        const manualCourses: GradCourse[] = list[i].courses.filter((c: GradCourse): boolean => c.manual);
-        if (!tt.courses.some((c: GradCourse): boolean => c.manual) && manualCourses.length > 0) {
-          for (let m: number = 0; m < manualCourses.length; m++) {
-            tt.courses.push(manualCourses[m]);
+        // 先保存历史快照（最多保留 20 个版本，支持一键回滚）
+        if (list[i].courses.length > 0) {
+          await this.pushTimetableHistory(list[i], historyReason);
+        }
+        // 仅在教务导入覆盖时保留原有手动添加的课程；用户主动编辑/删除课程时允许删空最后一门手动课
+        if (preserveOldManual) {
+          const manualCourses: GradCourse[] = list[i].courses.filter((c: GradCourse): boolean => c.manual);
+          if (!tt.courses.some((c: GradCourse): boolean => c.manual) && manualCourses.length > 0) {
+            for (let m: number = 0; m < manualCourses.length; m++) {
+              tt.courses.push(manualCourses[m]);
+            }
           }
         }
         tt.id = list[i].id;
@@ -343,12 +353,118 @@ export class GradStorage {
   }
 
   async deleteTimetable(id: string): Promise<void> {
-    const list: GradTimetable[] = (await this.loadTimetables()).filter((t: GradTimetable): boolean => t.id !== id);
+    const all: GradTimetable[] = await this.loadTimetables();
+    const target: GradTimetable | undefined = all.find((t: GradTimetable): boolean => t.id === id);
+    if (target !== undefined && target.courses.length > 0) {
+      await this.pushTimetableHistory(target, '删除课表前自动备份');
+    }
+    const list: GradTimetable[] = all.filter((t: GradTimetable): boolean => t.id !== id);
     await this.saveTimetables(list);
     const activeId: string = await this.loadActiveTimetableId();
     if (activeId === id) {
       await this.saveActiveTimetableId(list.length > 0 ? list[0].id : '');
     }
+  }
+
+  // ==================== Timetable History (最近 20 个版本回滚) ====================
+
+  private static decodeTimetableRecord(rec: Record<string, Object>): GradTimetable {
+    const tt: GradTimetable = new GradTimetable();
+    tt.id = String(rec['id'] ?? '');
+    tt.name = String(rec['name'] ?? '');
+    tt.termCode = String(rec['termCode'] ?? '');
+    tt.startTimeMs = Number(rec['startTimeMs'] ?? 0);
+    tt.totalWeeks = Number(rec['totalWeeks'] ?? 20);
+    tt.updatedAt = Number(rec['updatedAt'] ?? Date.now());
+    tt.courses = [];
+    const rawCourses: Object | undefined = rec['courses'];
+    if (Array.isArray(rawCourses)) {
+      const cArr: Object[] = rawCourses as Object[];
+      for (let j: number = 0; j < cArr.length; j++) {
+        const cRec: Record<string, Object> = cArr[j] as Record<string, Object>;
+        const c: GradCourse = new GradCourse();
+        c.id = String(cRec['id'] ?? '');
+        c.name = String(cRec['name'] ?? '');
+        c.teacher = String(cRec['teacher'] ?? '');
+        c.classroom = String(cRec['classroom'] ?? '');
+        c.courseProperty = String(cRec['courseProperty'] ?? '');
+        c.dayOfWeek = Number(cRec['dayOfWeek'] ?? 1);
+        c.beginSection = Number(cRec['beginSection'] ?? 1);
+        c.sectionCount = Number(cRec['sectionCount'] ?? 2);
+        c.colorIndex = Number(cRec['colorIndex'] ?? 0);
+        c.manual = cRec['manual'] === true;
+        c.weeks = [];
+        const wArr: Object | undefined = cRec['weeks'];
+        if (Array.isArray(wArr)) {
+          for (let k: number = 0; k < (wArr as Object[]).length; k++) {
+            c.weeks.push(Number((wArr as Object[])[k]));
+          }
+        }
+        tt.courses.push(c);
+      }
+    }
+    return tt;
+  }
+
+  async loadTimetableHistory(): Promise<TimetableHistoryEntry[]> {
+    const raw: string = await this.readString(KEY_TIMETABLE_HISTORY);
+    if (raw.length === 0) return [];
+    try {
+      const arr: Object[] = JSON.parse(raw) as Object[];
+      if (!Array.isArray(arr)) return [];
+      const out: TimetableHistoryEntry[] = [];
+      for (let i: number = 0; i < arr.length; i++) {
+        const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+        const entry: TimetableHistoryEntry = new TimetableHistoryEntry();
+        entry.id = String(rec['id'] ?? '');
+        entry.timetableId = String(rec['timetableId'] ?? '');
+        entry.timetableName = String(rec['timetableName'] ?? '');
+        entry.reason = String(rec['reason'] ?? '自动备份');
+        entry.savedAt = Number(rec['savedAt'] ?? 0);
+        const snapRaw: Object | undefined = rec['snapshot'];
+        if (snapRaw !== undefined && snapRaw !== null && typeof snapRaw === 'object') {
+          entry.snapshot = GradStorage.decodeTimetableRecord(snapRaw as Record<string, Object>);
+        }
+        if (entry.id.length > 0 && entry.snapshot.courses.length > 0) {
+          out.push(entry);
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async pushTimetableHistory(tt: GradTimetable, reason: string): Promise<void> {
+    if (tt.courses.length === 0) return;
+    const list: TimetableHistoryEntry[] = await this.loadTimetableHistory();
+    const entry: TimetableHistoryEntry = new TimetableHistoryEntry();
+    entry.timetableId = tt.id;
+    entry.timetableName = tt.name || '未命名课表';
+    entry.reason = reason;
+    entry.savedAt = Date.now();
+    entry.snapshot = GradStorage.decodeTimetableRecord(JSON.parse(JSON.stringify(tt)) as Record<string, Object>);
+    list.unshift(entry);
+    const trimmed: TimetableHistoryEntry[] = list.slice(0, 20);
+    await this.writeString(KEY_TIMETABLE_HISTORY, JSON.stringify(trimmed));
+  }
+
+  async deleteTimetableHistory(entryId: string): Promise<void> {
+    const list: TimetableHistoryEntry[] = (await this.loadTimetableHistory())
+      .filter((e: TimetableHistoryEntry): boolean => e.id !== entryId);
+    await this.writeString(KEY_TIMETABLE_HISTORY, JSON.stringify(list));
+  }
+
+  async restoreTimetableHistory(entryId: string): Promise<GradTimetable | undefined> {
+    const list: TimetableHistoryEntry[] = await this.loadTimetableHistory();
+    const target: TimetableHistoryEntry | undefined = list.find((e: TimetableHistoryEntry): boolean => e.id === entryId);
+    if (target === undefined) return undefined;
+    const restored: GradTimetable = GradStorage.decodeTimetableRecord(
+      JSON.parse(JSON.stringify(target.snapshot)) as Record<string, Object>
+    );
+    restored.updatedAt = Date.now();
+    await this.upsertTimetable(restored, true, '恢复历史版本前自动备份');
+    return restored;
   }
 
   // ==================== Exams ====================
@@ -451,8 +567,42 @@ export class GradStorage {
     }
   }
 
+  async loadPreviousGradesCache(): Promise<GradGradeResult | undefined> {
+    const raw: string = await this.readString(KEY_PREV_GRADES_CACHE);
+    if (raw.length === 0) return undefined;
+    try {
+      const rec: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const res: GradGradeResult = new GradGradeResult();
+      res.includesAllTerms = rec['includesAllTerms'] === true;
+      res.fetchedAt = Number(rec['fetchedAt'] ?? 0);
+      const rawItems: Object | undefined = rec['items'];
+      if (Array.isArray(rawItems)) {
+        res.items = (rawItems as Object[]).map((o: Object): GradGradeItem => {
+          const r: Record<string, Object> = o as Record<string, Object>;
+          const g: GradGradeItem = new GradGradeItem();
+          g.courseName = String(r['courseName'] ?? '');
+          g.courseCode = String(r['courseCode'] ?? '');
+          g.termName = String(r['termName'] ?? '');
+          g.credit = Number(r['credit'] ?? 0);
+          g.scoreText = String(r['scoreText'] ?? '');
+          g.numericScore = Number(r['numericScore'] ?? -1);
+          g.courseProperty = String(r['courseProperty'] ?? '');
+          return g;
+        });
+      }
+      return res;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
   async saveGradesCache(result: GradGradeResult): Promise<void> {
-    await this.writeString(KEY_GRADES_CACHE, JSON.stringify(result));
+    const currentRaw: string = await this.readString(KEY_GRADES_CACHE);
+    const nextRaw: string = JSON.stringify(result);
+    if (currentRaw.length > 0 && currentRaw !== nextRaw && result.items.length > 0) {
+      await this.writeString(KEY_PREV_GRADES_CACHE, currentRaw);
+    }
+    await this.writeString(KEY_GRADES_CACHE, nextRaw);
   }
 
   // ==================== Campus Market Intel ====================

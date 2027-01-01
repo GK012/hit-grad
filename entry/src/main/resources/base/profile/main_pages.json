@@ -12,6 +12,8 @@
     "pages/FriendTimetablePage",
     "pages/ResearchHubPage",
     "pages/PeopleSearchPage",
+    "pages/CampusContactsPage",
+    "pages/RainClassroomPage",
     "pages/MarketWebCapturePage",
     "pages/MarketSettingsPage",
     "pages/PrivacyPolicyPage",

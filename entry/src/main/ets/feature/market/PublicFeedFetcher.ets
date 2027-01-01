@@ -673,21 +673,15 @@ export class PublicFeedFetcher {
       }
     }
 
-    // 优先匹配哈工大今日哈工大与 WebPlus 正文容器
-    const contentPatterns: RegExp[] = [
-      /<div[^>]*class=["'][^"']*(?:wp_articlecontent|v_news_content|article-content|field-name-body|read-content|detail-content)[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*(?:<\/div>|<div[^>]*class=["'][^"']*(?:article-footer|attachment|share|next|prev|page|foot))/i,
-      /<div[^>]*class=["'][^"']*wp_articlecontent[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
-      /<div[^>]*class=["'][^"']*article-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
-      /<div[^>]*class=["'][^"']*field-name-body[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
-      /<article\b[^>]*>([\s\S]*?)<\/article>/i
-    ];
-
-    let rawSection: string = '';
-    for (let i: number = 0; i < contentPatterns.length; i++) {
-      const m: RegExpExecArray | null = contentPatterns[i].exec(html);
-      if (m !== null && m[1].trim().length > 40) {
-        rawSection = m[1];
-        break;
+    // 优先匹配哈工大今日哈工大与 WebPlus 正文容器（采用括号深度计数提取，避免内部嵌套 <div> 提前截断）
+    let rawSection: string = PublicFeedFetcher.extractBalancedDiv(
+      html,
+      /(?:wp_articlecontent|v_news_content|article-content|field-name-body|read-content|detail-content)/i
+    );
+    if (rawSection.length <= 40) {
+      const artMatch: RegExpExecArray | null = /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html);
+      if (artMatch !== null && artMatch[1].trim().length > 40) {
+        rawSection = artMatch[1];
       }
     }
     if (rawSection.length === 0) {
@@ -834,6 +828,38 @@ export class PublicFeedFetcher {
     return hits;
   }
 
+  /** 按嵌套深度完整提取指定 class 的 <div> 内容，避免正文内嵌表格/图片容器导致截断。 */
+  private static extractBalancedDiv(html: string, classRe: RegExp): string {
+    const openDivRe: RegExp = /<div\b[^>]*class=["']([^"']+)["'][^>]*>/gi;
+    let m: RegExpExecArray | null = openDivRe.exec(html);
+    while (m !== null) {
+      if (classRe.test(m[1])) {
+        const contentStart: number = m.index + m[0].length;
+        const tagRe: RegExp = /<\/?div\b[^>]*>/gi;
+        tagRe.lastIndex = contentStart;
+        let depth: number = 1;
+        let t: RegExpExecArray | null = tagRe.exec(html);
+        while (t !== null) {
+          if (t[0].startsWith('</')) {
+            depth--;
+            if (depth === 0) {
+              const candidate: string = html.substring(contentStart, t.index).trim();
+              if (candidate.length > 40) {
+                return candidate;
+              }
+              break;
+            }
+          } else {
+            depth++;
+          }
+          t = tagRe.exec(html);
+        }
+      }
+      m = openDivRe.exec(html);
+    }
+    return '';
+  }
+
   static expandMajorSynonyms(keyword: string): string[] {
     const k: string = keyword.trim().toLowerCase();
     if (k === '力学') {
@@ -862,7 +888,7 @@ export class PublicFeedFetcher {
         'zpxxmc': keyword,
         'dwmc': '', 'xz': '', 'dwxz': '', 'dwhy': '',
         'sheng': '', 'shi': '', 'qu': '', 'fbsj': '',
-        'bkxlyq': '', 'ssxlyq': masterOnly ? '1' : '', 'bsxlyq': '',
+        'bkxlyq': '', 'ssxlyq': masterOnly ? '1' : '', 'bsxlyq': masterOnly ? '1' : '',
         'zplx': '', 'dwgm': '', 'sfcxcy': '', 'sfwbqqy': '', 'sfgzwssyq': '', 'sfgfdw': '',
         'lm1': '', 'lm2': '', 'lm3': '', 'lm4': '', 'lm5': '', 'lm6': '',
         'lx': 1, 'page': 1, 'pageSize': pageSize, 'take': pageSize, 'skip': 0

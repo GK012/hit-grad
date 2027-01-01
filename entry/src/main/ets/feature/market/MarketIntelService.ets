@@ -214,6 +214,25 @@ export class MarketIntelService {
       if (favoriteMap.get(k) === true) {
         item.favorite = true;
       }
+      const prev: MarketIntelItem | undefined = existingByKey.get(k);
+      if (prev !== undefined) {
+        // AI 精编条目可能缺少 sourceId / sourceGroup / publishedAt / sourceUrl，保留原官方元数据防止学院/研院筛选丢失
+        if (item.sourceId.length === 0 && prev.sourceId.length > 0) {
+          item.sourceId = prev.sourceId;
+        }
+        if ((item.sourceGroup.length === 0 || item.sourceGroup === 'core') && prev.sourceGroup.length > 0 && prev.sourceGroup !== 'core') {
+          item.sourceGroup = prev.sourceGroup;
+        }
+        if ((item.sourceName.length === 0 || item.sourceName === '今日哈工大') && prev.sourceName.length > 0) {
+          item.sourceName = prev.sourceName;
+        }
+        if (item.sourceUrl.length === 0 && prev.sourceUrl.length > 0) {
+          item.sourceUrl = prev.sourceUrl;
+        }
+        if (item.publishedAt.length === 0 && prev.publishedAt.length > 0) {
+          item.publishedAt = prev.publishedAt;
+        }
+      }
       merged.push(item);
     }
 

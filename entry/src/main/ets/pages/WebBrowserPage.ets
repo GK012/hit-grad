@@ -27,6 +27,17 @@ struct WebBrowserPage {
     }
   }
 
+  onBackPress(): boolean {
+    try {
+      if (this.webCtrl.accessBackward()) {
+        this.webCtrl.backward();
+        return true;
+      }
+    } catch (_) {
+    }
+    return false;
+  }
+
   private isExternalStandardScheme(url: string): boolean {
     const lower: string = url.trim().toLowerCase();
     return lower.startsWith('tel:') || lower.startsWith('mailto:');
@@ -176,6 +187,24 @@ struct WebBrowserPage {
           })
           .width('100%')
           .layoutWeight(1);
+      } else {
+        Column({ space: 10 }) {
+          Text('未提供有效的网页链接')
+            .fontSize(14)
+            .fontColor(GradTheme.TEXT_SECONDARY);
+          Button('返回')
+            .height(36)
+            .fontSize(13)
+            .fontColor(Color.White)
+            .backgroundColor(GradTheme.PRIMARY_FILL)
+            .borderRadius(12)
+            .onClick(() => {
+              this.getUIContext().getRouter().back();
+            });
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center);
       }
     }
     .width('100%')

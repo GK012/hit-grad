@@ -320,4 +320,140 @@ export class SmartScheduleParser {
       (d.getMonth() + 1).toString().padStart(2, '0') + '-' +
       d.getDate().toString().padStart(2, '0');
   }
+
+  /**
+   * 多条目批量智能解析（本地拆分）：支持一次性粘贴包含多场考试/多个组会/多个作业 DDL 的群聊长通知。
+   */
+  static parseBatchLocally(rawText: string, nowMs: number = Date.now()): SmartScheduleDraft[] {
+    const normalized: string = rawText.replace(/\r/g, '\n').trim();
+    if (normalized.length === 0) return [];
+    const lines: string[] = normalized
+      .split(/\n+/)
+      .map((l: string): string => l.replace(/^\s*(?:[0-9]{1,2}[.、)）]|[-•·*])\s*/, '').trim())
+      .filter((l: string): boolean => l.length >= 4);
+    if (lines.length <= 1) {
+      const single: SmartScheduleDraft = SmartScheduleParser.parseLocally(normalized, nowMs);
+      return single.title.length > 0 ? [single] : [];
+    }
+    const drafts: SmartScheduleDraft[] = [];
+    for (let i: number = 0; i < Math.min(lines.length, 10); i++) {
+      const d: SmartScheduleDraft = SmartScheduleParser.parseLocally(lines[i], nowMs);
+      if (d.title.length > 0 && (d.dateText.length > 0 || d.timeText.length > 0 || d.location.length > 0 || lines.length <= 4)) {
+        drafts.push(d);
+      }
+    }
+    if (drafts.length === 0) {
+      const fallback: SmartScheduleDraft = SmartScheduleParser.parseLocally(normalized, nowMs);
+      return fallback.title.length > 0 ? [fallback] : [];
+    }
+    return drafts;
+  }
+
+  /**
+   * 多条目批量 AI 解析（优先 BYOK AI 抽取数组，失败自动降级本地多行拆分）。
+   */
+  static async parseBatchWithAiOrLocal(rawText: string, config: MarketAiConfig | undefined,
+    nowMs: number = Date.now()): Promise<SmartScheduleDraft[]> {
+    const localList: SmartScheduleDraft[] = SmartScheduleParser.parseBatchLocally(rawText, nowMs);
+    if (config === undefined || !config.hasAiReady() || rawText.trim().length < 4) {
+      return localList;
+    }
+
+    const todayStr: string = SmartScheduleParser.formatYmd(new Date(nowMs));
+    const weekdays: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const todayDow: string = weekdays[new Date(nowMs).getDay()];
+    const sysPrompt: string =
+      '你是哈工大研究生日程批量解析助手。今天是 ' + todayStr + '（' + todayDow + '）。' +
+      '请把用户粘贴的一段群聊/学院/导师通知中的所有考试、作业截止、组会或日程提取为严格 JSON 数组（不要输出任何额外文字）：' +
+      '[{"kind":"exam或task","title":"简短标题","category":"科研/组会/论文/作业/考试之一",' +
+      '"dateText":"YYYY-MM-DD或空","timeText":"HH:MM-HH:MM或HH:MM或空","location":"地点或空","seat":"座位号或空","note":"补充要点或空"}]';
+
+    const cleanBase: string = config.baseUrl.trim().replace(/\/+$/, '');
+    const endpoint: string = cleanBase.endsWith('/chat/completions') ? cleanBase : cleanBase + '/chat/completions';
+    const batchMessages: Record<string, string>[] = [
+      { 'role': 'system', 'content': sysPrompt },
+      { 'role': 'user', 'content': rawText.trim().substring(0, 2000) }
+    ];
+    const payload: Record<string, Object> = {
+      'model': config.model.trim(),
+      'temperature': 0.1,
+      'messages': batchMessages
+    };
+
+    let session: rcp.Session | undefined = undefined;
+    try {
+      session = rcp.createSession({
+        requestConfiguration: {
+          transfer: {
+            autoRedirect: true,
+            timeout: { connectMs: 12000, transferMs: 18000 }
+          }
+        }
+      });
+      const headers: rcp.RequestHeaders = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + config.apiKey.trim()
+      };
+      const req: rcp.Request = new rcp.Request(endpoint, 'POST', headers, JSON.stringify(payload));
+      const resp: rcp.Response = await session.fetch(req);
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        const body: string = resp.toString() ?? '';
+        const parsed: SmartScheduleDraft[] = SmartScheduleParser.parseAiBatchReply(body);
+        if (parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch (_) {
+    } finally {
+      if (session !== undefined) {
+        try {
+          session.close();
+        } catch (_) {
+        }
+      }
+    }
+    return localList;
+  }
+
+  private static parseAiBatchReply(respBody: string): SmartScheduleDraft[] {
+    try {
+      const root: Record<string, Object> = JSON.parse(respBody) as Record<string, Object>;
+      const choices: Object | undefined = root['choices'];
+      if (!Array.isArray(choices) || (choices as Object[]).length === 0) return [];
+      const first: Record<string, Object> = (choices as Object[])[0] as Record<string, Object>;
+      const msg: Record<string, Object> | undefined = first['message'] as Record<string, Object> | undefined;
+      let content: string = msg !== undefined && msg !== null ? String(msg['content'] ?? '') : '';
+      content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      const fence: RegExpExecArray | null = /```(?:json)?\s*([\s\S]*?)```/i.exec(content);
+      if (fence !== null) content = fence[1].trim();
+      const sArr: number = content.indexOf('[');
+      const eArr: number = content.lastIndexOf(']');
+      if (sArr < 0 || eArr <= sArr) return [];
+      const arr: Object[] = JSON.parse(content.substring(sArr, eArr + 1)) as Object[];
+      if (!Array.isArray(arr)) return [];
+      const out: SmartScheduleDraft[] = [];
+      for (let i: number = 0; i < Math.min(arr.length, 12); i++) {
+        const rec: Record<string, Object> = arr[i] as Record<string, Object>;
+        if (rec === null || typeof rec !== 'object') continue;
+        const title: string = String(rec['title'] ?? '').trim();
+        if (title.length === 0) continue;
+        const d: SmartScheduleDraft = new SmartScheduleDraft();
+        d.kind = String(rec['kind'] ?? '').trim().toLowerCase() === 'exam' ? 'exam' : 'task';
+        d.title = title;
+        const cat: string = String(rec['category'] ?? '').trim();
+        d.category = ['科研', '组会', '论文', '作业', '考试'].includes(cat) ? cat : (d.kind === 'exam' ? '考试' : '科研');
+        d.dateText = String(rec['dateText'] ?? '').trim();
+        d.timeText = String(rec['timeText'] ?? '').trim();
+        d.location = String(rec['location'] ?? '').trim();
+        d.seat = String(rec['seat'] ?? '').trim();
+        d.note = String(rec['note'] ?? '').trim();
+        d.usedAi = true;
+        d.summaryTip = 'BYOK AI 已批量提炼';
+        out.push(d);
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
 }
