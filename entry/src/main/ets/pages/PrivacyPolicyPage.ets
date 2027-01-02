@@ -33,6 +33,8 @@ struct PrivacyPolicyPage {
     const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
     await GradStorage.getInstance().init(ctx);
     this.canRevoke = await GradStorage.getInstance().hasAcceptedPrivacy();
+    const appCfg = await GradStorage.getInstance().loadAppearance();
+    this.themeMode = appCfg.themeMode;
   }
 
   private confirmRevokeAndWipe(): void {

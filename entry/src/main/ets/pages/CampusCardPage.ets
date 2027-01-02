@@ -67,6 +67,9 @@ struct CampusCardPage {
   @State errorText: string = '';
   @State privateLogin: boolean = false;
   @State showRechargeSheet: boolean = false;
+  @State portalProgress: number = 0;
+  @State bgRefreshing: boolean = false;
+  @State bgLoginNeeded: boolean = false;
 
   private webCtrl: webview.WebviewController = new webview.WebviewController();
   private pendingRechargeRefresh: boolean = false;
@@ -186,15 +189,23 @@ struct CampusCardPage {
     if (!alreadyMounted) {
       this.webCtrl = new webview.WebviewController();
     }
-    this.phase = 'portal';
+    this.bgLoginNeeded = false;
+    this.portalProgress = 0;
+    // 有本地缓存且非手动强制登录时，优先秒开仪表盘并静默后台刷新，杜绝每次打开先闪登录网页的卡顿感
+    const hasCache: boolean = this.card !== undefined && this.card.amount.length > 0;
+    if (hasCache && !forcePortal) {
+      this.phase = 'ready';
+      this.bgRefreshing = true;
+    } else {
+      this.phase = 'portal';
+      this.bgRefreshing = false;
+      this.balanceHint = '请在下方完成哈工大统一身份认证，登录成功后自动读取校园卡余额与流水';
+    }
     if (alreadyMounted) {
       try {
         this.webCtrl.loadUrl(BENBU_PORTAL_HOME);
       } catch (_) {
       }
-    }
-    if (forcePortal) {
-      this.balanceHint = '请在下方本部校园门户完成统一认证，认证后自动读取校园卡余额与流水';
     }
   }
 
@@ -204,6 +215,8 @@ struct CampusCardPage {
     this.transactions = snap.transactions;
     this.trendTimeMs = snap.updatedAt > 0 ? snap.updatedAt : Date.now();
     this.updatedLabel = snap.updatedAt > 0 ? formatShanghaiTime(snap.updatedAt) : '';
+    this.bgRefreshing = false;
+    this.bgLoginNeeded = false;
     this.rebuildHistory(this.historyRange, this.historyYear, this.historyMonth, 1);
   }
 
@@ -273,7 +286,7 @@ struct CampusCardPage {
   }
 
   private async readBenbuCard(revision: number, remaining: number): Promise<void> {
-    if (revision !== this.pageRevision || this.phase !== 'portal') {
+    if (revision !== this.pageRevision || (this.phase !== 'portal' && !this.bgRefreshing)) {
       return;
     }
     let raw: string = '';
@@ -566,49 +579,80 @@ struct CampusCardPage {
               .backgroundColor(GradTheme.SURFACE_ALT);
             }
 
+            if (this.phase === 'portal' && this.portalProgress > 0 && this.portalProgress < 100) {
+              Progress({ value: this.portalProgress, total: 100, type: ProgressType.Linear })
+                .width('100%')
+                .height(3)
+                .color(GradTheme.PRIMARY);
+            }
+
             Web({ src: BENBU_PORTAL_HOME, controller: this.webCtrl, incognitoMode: this.privateLogin })
               .width('100%')
               .layoutWeight(1)
               .javaScriptAccess(true)
               .domStorageAccess(true)
-              .multiWindowAccess(true)
+              .mixedMode(MixedMode.All)
+              .multiWindowAccess(false)
               .allowWindowOpenMethod(true)
-              .onWindowNew((event) => {
-                if (this.phase !== 'portal' || !event?.targetUrl) {
-                  return;
+              .onProgressChange((event) => {
+                this.portalProgress = event?.newProgress ?? 0;
+              })
+              .onLoadIntercept((event) => {
+                const reqUrl: string = (event?.data?.getRequestUrl() ?? '').trim();
+                const lower: string = reqUrl.toLowerCase();
+                if (reqUrl.length > 0 &&
+                  !lower.startsWith('http://') && !lower.startsWith('https://') &&
+                  !lower.startsWith('about:') && !lower.startsWith('data:') &&
+                  !lower.startsWith('blob:') && !lower.startsWith('javascript:') &&
+                  /^[a-z][a-z0-9+.-]*:/i.test(reqUrl)) {
+                  const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                  ctx.openLink(reqUrl, { appLinkingOnly: false }).catch(() => {});
+                  return true;
                 }
-                if (/^https:\/\/(?:ids|i)\.hit\.edu\.cn(?::443)?\//i.test(event.targetUrl)) {
-                  try {
-                    this.webCtrl.loadUrl(event.targetUrl);
-                  } catch (_) {
-                  }
-                }
+                return false;
               })
               .onPageBegin((event) => {
-                if (this.phase !== 'portal') {
+                if (this.phase !== 'portal' && !this.bgRefreshing) {
                   return;
                 }
                 this.stopCardRead();
                 this.portalVisible = false;
                 if (event?.url && /^https:\/\/ids\.hit\.edu\.cn\//.test(event.url)) {
                   this.openedDetail = false;
+                  if (this.bgRefreshing) {
+                    this.bgRefreshing = false;
+                    this.bgLoginNeeded = true;
+                  }
                 }
               })
               .onPageEnd((event) => {
-                if (!event || this.phase !== 'portal') {
+                if (!event || (this.phase !== 'portal' && !this.bgRefreshing)) {
+                  return;
+                }
+                if (/^https:\/\/ids\.hit\.edu\.cn\//.test(event.url)) {
+                  if (this.bgRefreshing) {
+                    this.bgRefreshing = false;
+                    this.bgLoginNeeded = true;
+                  }
                   return;
                 }
                 const visible: boolean = isBenbuHome(event.url) || isBenbuCardPage(event.url);
                 this.portalVisible = visible;
                 if (visible) {
-                  this.startBalanceRead(isBenbuHome(event.url) ? 1200 : 300, false);
+                  this.startBalanceRead(isBenbuHome(event.url) ? 1000 : 300, false);
                 }
               })
               .onErrorReceive((event) => {
-                if (this.phase === 'portal' && event?.request.isMainFrame()) {
-                  this.stopCardRead();
-                  this.errorText = '门户页面加载失败，请检查校园网或 VPN 后重试';
-                  this.phase = 'failed';
+                if (event?.request.isMainFrame()) {
+                  if (this.bgRefreshing) {
+                    this.bgRefreshing = false;
+                    return;
+                  }
+                  if (this.phase === 'portal') {
+                    this.stopCardRead();
+                    this.errorText = '门户页面加载失败，请检查校园网或网络后重试';
+                    this.phase = 'failed';
+                  }
                 }
               });
           }
@@ -699,6 +743,42 @@ struct CampusCardPage {
   private cardDashboard() {
     Scroll() {
       Column({ space: 14 }) {
+        if (this.bgRefreshing) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(16).height(16).color(GradTheme.PRIMARY);
+            Text('正在后台静默同步最新校园卡余额与流水…')
+              .fontSize(12)
+              .fontColor(GradTheme.PRIMARY)
+              .layoutWeight(1);
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+          .borderRadius(12)
+          .backgroundColor(GradTheme.PRIMARY_SOFT);
+        } else if (this.bgLoginNeeded) {
+          Row({ space: 8 }) {
+            Text('统一认证已过期，当前显示本地缓存余额')
+              .fontSize(12)
+              .fontColor(GradTheme.WARNING)
+              .layoutWeight(1);
+            Button('验证并刷新')
+              .height(28)
+              .fontSize(11.5)
+              .fontColor(Color.White)
+              .backgroundColor(GradTheme.PRIMARY_FILL)
+              .borderRadius(9)
+              .padding({ left: 10, right: 10 })
+              .onClick(() => {
+                this.bgLoginNeeded = false;
+                this.phase = 'portal';
+              });
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .borderRadius(12)
+          .backgroundColor(GradTheme.SURFACE_ALT);
+        }
+
         // 1. 余额签名 Hero 卡片
         Column({ space: 10 }) {
           Row() {
@@ -1128,23 +1208,23 @@ struct CampusCardPage {
         .width('100%');
 
         Row({ space: 8 }) {
-          Button('应用内免登打开')
+          Button('应用内充值（支持唤起支付宝）')
             .layoutWeight(1)
-            .height(38)
+            .height(40)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
             .backgroundColor(GradTheme.PRIMARY_FILL)
-            .borderRadius(11)
+            .borderRadius(12)
             .onClick(() => { this.openXykHallRecharge(false); });
-          Button('系统浏览器打开')
-            .layoutWeight(1)
-            .height(38)
+          Button('系统浏览器')
+            .height(40)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(GradTheme.PRIMARY)
             .backgroundColor(GradTheme.PRIMARY_SOFT)
-            .borderRadius(11)
+            .borderRadius(12)
+            .padding({ left: 14, right: 14 })
             .onClick(() => { this.openXykHallRecharge(true); });
         }
         .width('100%');

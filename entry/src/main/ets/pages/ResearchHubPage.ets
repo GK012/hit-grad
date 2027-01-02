@@ -15,6 +15,8 @@ import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../comm
 import { GradHaptics } from '../common/util/GradHaptics';
 import { LiquidSegmentedControl } from '../components/LiquidSegmentedControl';
 import { GradCalendarService, GradCalendarSyncResult } from '../feature/calendar/GradCalendarService';
+import { CampusLinkEngine } from '../feature/campus/CampusLinkEngine';
+import { GradTaskItem } from '../common/model/GradModels';
 import {
   AcademicTalkItem,
   CultivationMilestone,
@@ -73,8 +75,9 @@ struct ResearchHubPage {
   @State showTalkTargetEditor: boolean = false;
   @State talkTargetDraft: string = '10';
 
-  // 成果与截稿新增 & CCF/工科参考库 Sheet
+  // 成果与截稿新增 / 编辑 & CCF/工科参考库 Sheet
   @State showAddOutput: boolean = false;
+  @State editingOutputId: string = '';
   @State outKindDraft: OutputKind = 'paper';
   @State outTitleDraft: string = '';
   @State outVenueDraft: string = '';
@@ -214,6 +217,9 @@ struct ResearchHubPage {
         cloned.status = this.hub.milestones[i].status;
         cloned.targetDateYmd = this.hub.milestones[i].targetDateYmd;
         cloned.note = this.hub.milestones[i].note;
+        cloned.templateLabel = this.hub.milestones[i].templateLabel;
+        cloned.templateUrl = this.hub.milestones[i].templateUrl;
+        cloned.linkedNoticeUrl = this.hub.milestones[i].linkedNoticeUrl;
         cloned.checklist = this.hub.milestones[i].checklist.slice();
         this.selectedMilestone = cloned;
         break;
@@ -330,10 +336,46 @@ struct ResearchHubPage {
 
   // ==================== 成果与截稿 DDL 逻辑 ====================
 
+  private openEditOutput(item: ResearchOutputItem): void {
+    GradHaptics.tick();
+    this.editingOutputId = item.id;
+    this.outKindDraft = item.kind;
+    this.outTitleDraft = item.title;
+    this.outVenueDraft = item.venue;
+    this.outRankDraft = item.rankTag;
+    this.outAbstractDdl = item.abstractDdlYmd;
+    this.outFullDdl = item.fullDdlYmd;
+    this.outRebuttalDdl = item.rebuttalDdlYmd;
+    this.outNoteDraft = item.note;
+    this.showAddOutput = true;
+  }
+
   private async addOutputItem(): Promise<void> {
     const title: string = this.outTitleDraft.trim();
     if (title.length === 0) {
       this.getUIContext().getPromptAction().showToast({ message: '请输入成果题目或代号' });
+      return;
+    }
+    if (this.editingOutputId.length > 0) {
+      for (let i: number = 0; i < this.hub.outputs.length; i++) {
+        if (this.hub.outputs[i].id === this.editingOutputId) {
+          this.hub.outputs[i].kind = this.outKindDraft;
+          this.hub.outputs[i].title = title;
+          this.hub.outputs[i].venue = this.outVenueDraft.trim();
+          this.hub.outputs[i].rankTag = this.outRankDraft.trim();
+          this.hub.outputs[i].abstractDdlYmd = this.outAbstractDdl.trim();
+          this.hub.outputs[i].fullDdlYmd = this.outFullDdl.trim();
+          this.hub.outputs[i].rebuttalDdlYmd = this.outRebuttalDdl.trim();
+          this.hub.outputs[i].note = this.outNoteDraft.trim();
+          this.hub.outputs[i].updatedAt = Date.now();
+          break;
+        }
+      }
+      this.hub.outputs = this.hub.outputs.slice();
+      await this.persistHub();
+      this.editingOutputId = '';
+      this.showAddOutput = false;
+      this.getUIContext().getPromptAction().showToast({ message: '已更新成果与截稿信息' });
       return;
     }
     const item: ResearchOutputItem = new ResearchOutputItem();
@@ -357,6 +399,13 @@ struct ResearchHubPage {
     this.outRebuttalDdl = '';
     this.outNoteDraft = '';
     this.getUIContext().getPromptAction().showToast({ message: '已加入成果与截稿看板' });
+  }
+
+  private async exportWeeklyMeetingReport(): Promise<void> {
+    GradHaptics.tick();
+    const tasks: GradTaskItem[] = await GradStorage.getInstance().loadTasks();
+    const report: string = CampusLinkEngine.generateWeeklyMeetingReport(this.profile, this.hub, tasks, Date.now());
+    this.copyText(report, '已一键生成本周组会周报并复制到剪贴板，可直接发给导师！');
   }
 
   private async addPresetToOutputs(preset: DeadlinePresetItem): Promise<void> {
@@ -1131,7 +1180,8 @@ struct ResearchHubPage {
       Text(item.title)
         .fontSize(15)
         .fontWeight(FontWeight.Bold)
-        .fontColor(GradTheme.TEXT);
+        .fontColor(GradTheme.TEXT)
+        .onClick(() => { this.openEditOutput(item); });
 
       if (item.venue.length > 0) {
         Text('投向 / 认定机构：' + item.venue)
@@ -1175,6 +1225,11 @@ struct ResearchHubPage {
             });
         }
         Blank().layoutWeight(1);
+        Text('编辑')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(GradTheme.PRIMARY)
+          .onClick(() => { this.openEditOutput(item); });
         Text('删除')
           .fontSize(12)
           .fontColor(GradTheme.DANGER)
@@ -1253,6 +1308,18 @@ struct ResearchHubPage {
           });
       }
       .width('100%');
+
+      Button('✨ 一键生成周五组会周报（汇总实验进展 · 论文 · 下周计划）')
+        .width('100%')
+        .height(38)
+        .fontSize(12.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(GradTheme.SUCCESS)
+        .backgroundColor(GradTheme.SUCCESS_BG)
+        .borderRadius(11)
+        .onClick(() => {
+          void this.exportWeeklyMeetingReport();
+        });
     }
     .width('100%')
     .padding(14)

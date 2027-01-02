@@ -7,7 +7,7 @@
 
 export class ComplianceConfig {
   static readonly APP_NAME: string = '工大研助手';
-  static readonly APP_VERSION: string = '1.5.0';
+  static readonly APP_VERSION: string = '2.0.0';
   static readonly BUNDLE_NAME: string = 'com.gongz.hitgrad';
   static readonly DEVELOPER_NAME: string = '个人开发者（GK012）';
   static readonly CONTACT_EMAIL: string = '272921321+GK012@users.noreply.github.com';
@@ -59,7 +59,7 @@ export class ComplianceContent {
     ),
     new ComplianceSection(
       '四、第三方 SDK 与数据共享',
-      '本应用不集成任何第三方统计、广告、推送、支付或商业分析 SDK，不调用第三方支付跳转，不会向任何第三方出售、共享或披露您的个人信息。'
+      '本应用不集成任何第三方统计、广告、推送、支付或商业分析 SDK，不会向任何第三方出售、共享或披露您的个人信息。内置浏览器仅在您主动访问学校官方校园卡等网页并点击页面链接时，交由系统处理外部应用或系统浏览器跳转，本应用不经手任何资金与支付密码。'
     ),
     new ComplianceSection(
       '五、您的权利（查询、删除与撤回同意）',

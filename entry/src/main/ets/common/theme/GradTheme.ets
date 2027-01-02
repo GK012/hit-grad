@@ -14,6 +14,8 @@ export const STATUS_BAR_KEY: string = 'grad_status_bar_vp';
 export const NAV_BAR_KEY: string = 'grad_nav_bar_vp';
 export const DATA_REVISION_KEY: string = 'grad_data_revision';
 export const SYSTEM_DARK_KEY: string = 'grad_system_dark';
+export const WINDOW_WIDTH_VP_KEY: string = 'grad_window_width_vp';
+export const WIDGET_TARGET_TAB_KEY: string = 'grad_widget_target_tab';
 
 export class CapsuleColorStyle {
   bgTop: string = '#E8DCFF';

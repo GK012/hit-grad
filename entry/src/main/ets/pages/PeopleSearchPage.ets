@@ -17,6 +17,9 @@ import { GradStorage } from '../common/store/GradStorage';
 import { GradTheme, NAV_BAR_KEY, STATUS_BAR_KEY, SYSTEM_DARK_KEY } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
 import {
+  HitAcademicPaper,
+  HitAcademicProfile,
+  HitAcademicYearCount,
   HitDeptOption,
   HitPeopleService,
   HitPersonAiReport,
@@ -55,14 +58,16 @@ struct PeopleSearchPage {
   @State searching: boolean = false;
   @State hasSearched: boolean = false;
 
-  // 人物详情 + AI 研报 + AI 全网检索 Sheet
+  // 人物详情 + AI 研报 + 学术画像 + AI 全网检索 Sheet
   @State selectedCard: HitPersonCard | undefined = undefined;
-  @State detailSubTab: number = 0; // 0=主页与AI总结, 1=AI全网背景·风评·动态
+  @State detailSubTab: number = 0; // 0=主页与AI总结, 1=学术画像(Crossref), 2=AI全网背景·风评·动态
   @State detailLoading: boolean = false;
   @State personDetail: HitPersonDetail | undefined = undefined;
   @State aiReport: HitPersonAiReport | undefined = undefined;
   @State aiAnalyzing: boolean = false;
   @State aiError: string = '';
+  @State academicProfile: HitAcademicProfile | undefined = undefined;
+  @State academicLoading: boolean = false;
   @State webIntelReport: HitPersonWebIntelReport | undefined = undefined;
   @State webIntelLoading: boolean = false;
   @State webIntelError: string = '';
@@ -86,13 +91,25 @@ struct PeopleSearchPage {
     const sess: GradSession | undefined = await GradStorage.getInstance().loadSession();
     this.isDemoMode = sess?.demoMode === true;
 
-    // 若用户常驻郑州/重庆研究院，默认切到对应研究院便于直查基地导师
-    if (this.profile.baseId === 'zhengzhou') {
-      this.selectedDeptId = '700001';
-      this.selectedDeptName = '郑州高等研究院';
-    } else if (this.profile.baseId === 'chongqing') {
-      this.selectedDeptId = '700002';
-      this.selectedDeptName = '重庆研究院';
+    // 若从全局 Spotlight 搜索带词进入，直接带入关键词检索
+    const params: Object | undefined = this.getUIContext().getRouter().getParams();
+    if (params !== undefined && params !== null) {
+      const rec: Record<string, string> = params as Record<string, string>;
+      const initQ: string = (rec['initialQuery'] ?? rec['query'] ?? '').trim();
+      if (initQ.length > 0) {
+        this.queryText = initQ;
+      }
+    }
+
+    // 若用户常驻郑州/重庆研究院且未携带搜索词，默认切到对应研究院便于直查基地导师
+    if (this.queryText.length === 0) {
+      if (this.profile.baseId === 'zhengzhou') {
+        this.selectedDeptId = '700001';
+        this.selectedDeptName = '郑州高等研究院';
+      } else if (this.profile.baseId === 'chongqing') {
+        this.selectedDeptId = '700002';
+        this.selectedDeptName = '重庆研究院';
+      }
     }
 
     void this.loadDepartments();
@@ -150,6 +167,8 @@ struct PeopleSearchPage {
     this.aiReport = undefined;
     this.aiError = '';
     this.aiAnalyzing = false;
+    this.academicProfile = undefined;
+    this.academicLoading = false;
     this.webIntelReport = undefined;
     this.webIntelLoading = false;
     this.webIntelError = '';
@@ -203,11 +222,31 @@ struct PeopleSearchPage {
     }
   }
 
+  private async loadAcademicProfile(card: HitPersonCard): Promise<void> {
+    if (this.academicLoading) return;
+    const reqGen: number = this.detailReqGen;
+    this.academicLoading = true;
+    try {
+      const prof: HitAcademicProfile = await HitPeopleService.fetchAcademicProfile(
+        card,
+        this.personDetail,
+        this.isDemoMode
+      );
+      if (reqGen !== this.detailReqGen) return;
+      this.academicProfile = prof;
+    } catch (_) {
+    } finally {
+      if (reqGen === this.detailReqGen) {
+        this.academicLoading = false;
+      }
+    }
+  }
+
   private async runWebIntelRetrieval(): Promise<void> {
     if (this.personDetail === undefined || this.webIntelLoading) return;
     const reqGen: number = this.detailReqGen;
     GradHaptics.tick();
-    this.detailSubTab = 1;
+    this.detailSubTab = 2;
     this.webIntelLoading = true;
     this.webIntelError = '';
     try {
@@ -757,10 +796,11 @@ struct PeopleSearchPage {
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center);
       } else {
-        // Apple HIG 2-Segment Control：主页与AI总结 | AI全网背景·风评·动态
+        // Apple HIG 3-Segment Control：主页与AI总结 | 学术画像(Crossref) | 背景·风评·动态
         Row({ space: 4 }) {
-          this.detailSegmentBtn(0, '主页与 AI 总结');
-          this.detailSegmentBtn(1, 'AI 背景·风评·动态');
+          this.detailSegmentBtn(0, '主页与总结');
+          this.detailSegmentBtn(1, '学术画像');
+          this.detailSegmentBtn(2, '背景与动态');
         }
         .width('100%')
         .padding(3)
@@ -771,6 +811,8 @@ struct PeopleSearchPage {
         Scroll() {
           Column({ space: 12 }) {
             if (this.detailSubTab === 1) {
+              this.academicProfileSubView(card);
+            } else if (this.detailSubTab === 2) {
               this.webIntelSubView(card);
             } else {
               this.homepageSubView(card);
@@ -813,6 +855,213 @@ struct PeopleSearchPage {
   }
 
   @Builder
+  private academicProfileSubView(card: HitPersonCard) {
+    if (this.academicLoading) {
+      Column({ space: 10 }) {
+        LoadingProgress().width(30).height(30).color(GradTheme.PRIMARY);
+        Text('正在检索 Crossref 国际论文库（严格核验哈工大署名）…')
+          .fontSize(12.5)
+          .fontColor(GradTheme.TEXT_SECONDARY);
+      }
+      .width('100%')
+      .padding({ top: 36, bottom: 36 })
+      .alignItems(HorizontalAlign.Center);
+    } else if (this.academicProfile === undefined) {
+      Column({ space: 10 }) {
+        Text('导师真实学术画像（免 API Key）')
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(GradTheme.TEXT);
+        Text('直连 Crossref 公开论文库并严格校验哈工大署名，一键查看近 5 年发文趋势、高频顶刊、核心合作团队与代表作 DOI。')
+          .fontSize(12.5)
+          .lineHeight(18)
+          .fontColor(GradTheme.TEXT_SECONDARY);
+        Button('立即生成学术画像')
+          .width('100%')
+          .height(42)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(GradTheme.PRIMARY_FILL)
+          .borderRadius(12)
+          .onClick(() => {
+            GradHaptics.tick();
+            void this.loadAcademicProfile(card);
+          });
+      }
+      .width('100%')
+      .padding(16)
+      .borderRadius(16)
+      .backgroundColor(GradTheme.SURFACE_ALT)
+      .alignItems(HorizontalAlign.Start);
+    } else {
+      // 摘要 KPI
+      Row({ space: 10 }) {
+        Column({ space: 2 }) {
+          Text(this.academicProfile.matchedPaperCount.toString())
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.PRIMARY);
+          Text('核验哈工大论文')
+            .fontSize(11)
+            .fontColor(GradTheme.TEXT_SECONDARY);
+        }
+        .layoutWeight(1)
+        .padding(12)
+        .borderRadius(12)
+        .backgroundColor(GradTheme.SURFACE_ALT);
+
+        Column({ space: 2 }) {
+          Text(this.academicProfile.totalCitations.toString())
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.SUCCESS);
+          Text('样本总被引')
+            .fontSize(11)
+            .fontColor(GradTheme.TEXT_SECONDARY);
+        }
+        .layoutWeight(1)
+        .padding(12)
+        .borderRadius(12)
+        .backgroundColor(GradTheme.SURFACE_ALT);
+      }
+      .width('100%');
+
+      if (this.academicProfile.statusNote.length > 0) {
+        Text(this.academicProfile.statusNote)
+          .fontSize(11.5)
+          .fontColor(GradTheme.TEXT_MUTED)
+          .width('100%');
+      }
+
+      // 近 5 年发文趋势柱状图
+      if (this.academicProfile.yearlyCounts.length > 0 && this.academicProfile.matchedPaperCount > 0) {
+        Column({ space: 8 }) {
+          Text('近 6 年发文趋势（样本）')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT);
+          Row({ space: 6 }) {
+            ForEach(this.academicProfile.yearlyCounts, (yc: HitAcademicYearCount) => {
+              Column({ space: 4 }) {
+                Text(yc.count.toString())
+                  .fontSize(10.5)
+                  .fontColor(yc.count > 0 ? GradTheme.PRIMARY : GradTheme.TEXT_MUTED);
+                Column()
+                  .width(18)
+                  .height(Math.max(4, Math.min(48, yc.count * 12)))
+                  .borderRadius(6)
+                  .backgroundColor(yc.count > 0 ? GradTheme.PRIMARY_FILL : GradTheme.DIVIDER);
+                Text(yc.year.toString().substring(2))
+                  .fontSize(10.5)
+                  .fontColor(GradTheme.TEXT_MUTED);
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Center)
+              .justifyContent(FlexAlign.End);
+            }, (yc: HitAcademicYearCount) => yc.year.toString());
+          }
+          .width('100%')
+          .height(82)
+          .alignItems(VerticalAlign.Bottom);
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(14)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .alignItems(HorizontalAlign.Start);
+      }
+
+      // 常用期刊/顶会 + 合作团队
+      if (this.academicProfile.topVenues.length > 0) {
+        Column({ space: 6 }) {
+          Text('高频发表期刊 / 会议')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT);
+          ForEach(this.academicProfile.topVenues, (v: string) => {
+            Text('• ' + v)
+              .fontSize(12)
+              .fontColor(GradTheme.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
+          }, (v: string) => v);
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(14)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .alignItems(HorizontalAlign.Start);
+      }
+
+      if (this.academicProfile.coAuthors.length > 0) {
+        Column({ space: 6 }) {
+          Text('高频合作学者 / 团队成员')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT);
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(this.academicProfile.coAuthors, (co: string) => {
+              Text(co)
+                .fontSize(11.5)
+                .fontColor(GradTheme.PRIMARY)
+                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                .margin({ right: 6, bottom: 6 })
+                .borderRadius(9)
+                .backgroundColor(GradTheme.PRIMARY_SOFT);
+            }, (co: string) => co);
+          }
+          .width('100%');
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(14)
+        .backgroundColor(GradTheme.SURFACE_ALT)
+        .alignItems(HorizontalAlign.Start);
+      }
+
+      // 代表作论文列表（可点击直达 DOI）
+      if (this.academicProfile.papers.length > 0) {
+        Column({ space: 8 }) {
+          Text('最新与高引代表作（点击打开 DOI）')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(GradTheme.TEXT);
+          ForEach(this.academicProfile.papers, (paper: HitAcademicPaper, idx: number) => {
+            Column({ space: 4 }) {
+              Text(paper.title)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(GradTheme.TEXT)
+                .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis });
+              Text([
+                paper.year > 0 ? paper.year.toString() : '',
+                paper.venue,
+                '被引 ' + paper.citedBy.toString()
+              ].filter((s: string): boolean => s.length > 0).join(' · '))
+                .fontSize(11.5)
+                .fontColor(GradTheme.PRIMARY);
+            }
+            .width('100%')
+            .padding(11)
+            .borderRadius(12)
+            .backgroundColor(GradTheme.SURFACE_ALT)
+            .alignItems(HorizontalAlign.Start)
+            .onClick(() => {
+              if (paper.doiUrl.length > 0) {
+                this.openHomepageWeb(paper.title, paper.doiUrl);
+              }
+            });
+          }, (paper: HitAcademicPaper, idx: number) => paper.doi + '_' + idx.toString());
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start);
+      }
+    }
+  }
+
+  @Builder
   private detailSegmentBtn(idx: number, label: string) {
     Text(label)
       .fontSize(12.5)
@@ -827,7 +1076,9 @@ struct PeopleSearchPage {
       .onClick(() => {
         GradHaptics.tick();
         this.detailSubTab = idx;
-        if (idx === 1 && this.webIntelReport === undefined && !this.webIntelLoading) {
+        if (idx === 1 && this.academicProfile === undefined && !this.academicLoading && this.selectedCard !== undefined) {
+          void this.loadAcademicProfile(this.selectedCard);
+        } else if (idx === 2 && this.webIntelReport === undefined && !this.webIntelLoading) {
           void this.runWebIntelRetrieval();
         }
       });

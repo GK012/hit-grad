@@ -345,8 +345,9 @@ struct FriendTimetablePage {
             .width('100%');
 
             if (this.friends.length === 0) {
-              Text('还没有导入好友课表。点击右上角「导入」粘贴同门/好友的 HITA1 口令，或点击「分享」发送你的忙闲口令。')
+              Text('还没有导入好友课表。点击右上角「导入」粘贴同门/室友发来的课表口令，或点「分享」生成你的忙闲口令（兼容 HITA NEXT）。')
                 .fontSize(12.5)
+                .lineHeight(18)
                 .fontColor(GradTheme.TEXT_SECONDARY);
             } else {
               Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {

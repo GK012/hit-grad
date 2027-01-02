@@ -704,7 +704,7 @@ struct ExamTaskPage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1);
-        Text(this.aiConfig.hasAiReady() ? 'BYOK AI + 本地双引擎' : '零 Key 本地规则引擎')
+        Text(this.aiConfig.hasAiReady() ? 'AI + 本地双引擎' : '零门槛本地解析')
           .fontSize(10.5)
           .fontColor(GradTheme.PRIMARY)
           .padding({ left: 7, right: 7, top: 3, bottom: 3 })

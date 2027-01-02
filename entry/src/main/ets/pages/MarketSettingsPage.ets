@@ -437,7 +437,7 @@ struct MarketSettingsPage {
                 this.model = v;
               });
 
-            Text('API Key（仅保存在本机 Preferences，不上传任何开发者服务器）')
+            Text('API Key（仅保存在本机，不上传任何开发者服务器）')
               .fontSize(12)
               .fontColor(GradTheme.TEXT_SECONDARY)
               .width('100%');

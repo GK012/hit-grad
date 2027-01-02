@@ -28,15 +28,23 @@ export class GradEasUrls {
   static readonly DESKTOP_UA: string =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 
-  /** ArkWeb ITP 放行域名列表，防止跨站 Cookie 被拦截 */
+  /** ArkWeb ITP 放行域名列表，防止跨站 Cookie 与校内支付页被拦截 */
   static readonly ITP_BYPASS_HOSTS: string[] = [
     'ids.hit.edu.cn',
     'hit.edu.cn',
+    'i.hit.edu.cn',
+    'xyk.hit.edu.cn',
     'vpn.hit.edu.cn',
     'ivpn.hit.edu.cn',
     'i-hit-edu-cn.vpn.hit.edu.cn',
     'yjsgl-hit-edu-cn.vpn.hit.edu.cn',
-    'gcourse-hit-edu-cn.vpn.hit.edu.cn'
+    'gcourse-hit-edu-cn.vpn.hit.edu.cn',
+    'alipay.com',
+    'mclient.alipay.com',
+    'openapi.alipay.com',
+    'wappaygw.alipay.com',
+    'tenpay.com',
+    'wx.tenpay.com'
   ];
 
   /** 将校方历史返回或旧重定向中的 http://*.vpn.hit.edu.cn:1080 自动升级为 https://。 */

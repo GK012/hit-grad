@@ -19,6 +19,14 @@
     {
       "name": "calendar_write_reason",
       "value": "用于将研究生课表一键同步至系统日历"
+    },
+    {
+      "name": "widget_display_name",
+      "value": "工大研今日日程"
+    },
+    {
+      "name": "widget_desc",
+      "value": "桌面直览下一节课、封楼预警、雨课堂与论文 DDL 及校园卡余额"
     }
   ]
 }

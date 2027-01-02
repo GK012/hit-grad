@@ -40,6 +40,10 @@ struct RainClassroomPage {
     this.appearance = await GradStorage.getInstance().loadAppearance();
     this.session = await GradStorage.getInstance().loadSession();
     await this.loadImportedTitles();
+    const cachedRep: RainSyncReport | undefined = await GradStorage.getInstance().loadRainReport();
+    if (cachedRep !== undefined) {
+      this.report = cachedRep;
+    }
     if (this.session?.demoMode) {
       await this.syncFromRain();
     } else {
@@ -73,6 +77,7 @@ struct RainClassroomPage {
       const cookie: string = explicitCookie !== undefined ? explicitCookie : (isDemo ? '' : await this.readRainCookie());
       const rep: RainSyncReport = await RainClassroomService.fetchTasks(cookie, isDemo);
       this.report = rep;
+      await GradStorage.getInstance().saveRainReport(rep);
       this.showWebLogin = false;
       GradHaptics.success();
     } catch (e) {

@@ -97,6 +97,37 @@ export class HitPersonWebIntelReport {
   statusNote: string = '';
 }
 
+export class HitAcademicPaper {
+  title: string = '';
+  venue: string = '';
+  year: number = 0;
+  citedBy: number = 0;
+  doi: string = '';
+  doiUrl: string = '';
+  authors: string[] = [];
+}
+
+export class HitAcademicYearCount {
+  year: number;
+  count: number;
+
+  constructor(year: number, count: number) {
+    this.year = year;
+    this.count = count;
+  }
+}
+
+export class HitAcademicProfile {
+  queryName: string = '';
+  matchedPaperCount: number = 0;
+  totalCitations: number = 0;
+  yearlyCounts: HitAcademicYearCount[] = [];
+  topVenues: string[] = [];
+  coAuthors: string[] = [];
+  papers: HitAcademicPaper[] = [];
+  statusNote: string = '';
+}
+
 /** 内置高频院系与地方研究院快捷筛选项（与 homepage.hit.edu.cn 官方 deptId 实测对齐） */
 export const QUICK_HIT_DEPTS: HitDeptOption[] = [
   new HitDeptOption('', '全校院系', 'all'),
@@ -780,6 +811,229 @@ export class HitPeopleService {
         }
       }
     }
+  }
+
+  /** 基于 Crossref 官方免 Key 公开库检索哈工大署名论文，生成导师近 5 年学术画像、顶刊分布与合作团队。 */
+  static async fetchAcademicProfile(
+    card: HitPersonCard,
+    detail: HitPersonDetail | undefined,
+    demoMode: boolean = false
+  ): Promise<HitAcademicProfile> {
+    if (demoMode) {
+      return HitPeopleService.demoAcademicProfile(card);
+    }
+    const profile: HitAcademicProfile = new HitAcademicProfile();
+    const authorQuery: string = HitPeopleService.resolveAcademicAuthorQuery(card, detail);
+    profile.queryName = authorQuery;
+    if (authorQuery.length === 0) {
+      profile.statusNote = '该教师主页未标注英文拼写，暂无法自动匹配 Crossref 国际论文库';
+      return profile;
+    }
+
+    const url: string = 'https://api.crossref.org/works?query.author=' + encodeURIComponent(authorQuery) +
+      '&query.affiliation=Harbin+Institute+of+Technology&rows=25' +
+      '&select=DOI,title,published,container-title,author,is-referenced-by-count';
+    const raw: string = await HitPeopleService.httpGetJson(url);
+    if (raw.length === 0) {
+      profile.statusNote = 'Crossref 学术库连接超时，请检查网络后重试';
+      return profile;
+    }
+
+    try {
+      const root: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const msg: Record<string, Object> = (root['message'] ?? {}) as Record<string, Object>;
+      const items: Object[] = Array.isArray(msg['items']) ? (msg['items'] as Object[]) : [];
+      const tokens: string[] = authorQuery.toLowerCase().split(/\s+/).filter((t: string): boolean => t.length >= 2);
+      const yearMap: Map<number, number> = new Map<number, number>();
+      const venueMap: Map<string, number> = new Map<string, number>();
+      const coAuthorMap: Map<string, number> = new Map<string, number>();
+      const papers: HitAcademicPaper[] = [];
+      let totalCitations: number = 0;
+
+      for (let i: number = 0; i < items.length; i++) {
+        const it: Record<string, Object> = items[i] as Record<string, Object>;
+        const authorsArr: Object[] = Array.isArray(it['author']) ? (it['author'] as Object[]) : [];
+        let matchedAuthor: boolean = false;
+        const paperAuthors: string[] = [];
+
+        for (let j: number = 0; j < authorsArr.length; j++) {
+          const a: Record<string, Object> = authorsArr[j] as Record<string, Object>;
+          const given: string = String(a['given'] ?? '').trim();
+          const family: string = String(a['family'] ?? '').trim();
+          const fullName: string = (given + ' ' + family).trim();
+          if (fullName.length > 0) {
+            paperAuthors.push(fullName);
+          }
+          const lowerFull: string = fullName.toLowerCase();
+          const affs: Object[] = Array.isArray(a['affiliation']) ? (a['affiliation'] as Object[]) : [];
+          let affText: string = '';
+          for (let k: number = 0; k < affs.length; k++) {
+            affText += ' ' + String((affs[k] as Record<string, Object>)['name'] ?? '');
+          }
+          const isHitAff: boolean = /harbin\s+inst/i.test(affText) || /\bhit\b/i.test(affText);
+          const nameHits: boolean = tokens.length >= 2
+            ? tokens.every((tk: string): boolean => lowerFull.includes(tk))
+            : (tokens.length === 1 && lowerFull.includes(tokens[0]));
+          if (nameHits && (isHitAff || affs.length === 0)) {
+            if (isHitAff) {
+              matchedAuthor = true;
+            }
+          }
+        }
+        if (!matchedAuthor) continue;
+
+        const p: HitAcademicPaper = new HitAcademicPaper();
+        const titleArr: Object[] = Array.isArray(it['title']) ? (it['title'] as Object[]) : [];
+        p.title = titleArr.length > 0 ? String(titleArr[0]).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '';
+        if (p.title.length === 0) continue;
+        const venueArr: Object[] = Array.isArray(it['container-title']) ? (it['container-title'] as Object[]) : [];
+        p.venue = venueArr.length > 0 ? String(venueArr[0]).trim() : '';
+        p.doi = String(it['DOI'] ?? '').trim();
+        p.doiUrl = p.doi.length > 0 ? 'https://doi.org/' + p.doi : '';
+        p.citedBy = Number(it['is-referenced-by-count'] ?? 0) || 0;
+        p.authors = paperAuthors.slice(0, 6);
+
+        const pub: Record<string, Object> = (it['published'] ?? {}) as Record<string, Object>;
+        const dp: Object[] = Array.isArray(pub['date-parts']) ? (pub['date-parts'] as Object[]) : [];
+        if (dp.length > 0 && Array.isArray(dp[0]) && (dp[0] as Object[]).length > 0) {
+          p.year = Number((dp[0] as Object[])[0]) || 0;
+        }
+
+        papers.push(p);
+        totalCitations += p.citedBy;
+        if (p.year >= 2000) {
+          yearMap.set(p.year, (yearMap.get(p.year) ?? 0) + 1);
+        }
+        if (p.venue.length > 0) {
+          venueMap.set(p.venue, (venueMap.get(p.venue) ?? 0) + 1);
+        }
+        for (let m: number = 0; m < paperAuthors.length; m++) {
+          const co: string = paperAuthors[m];
+          const coLower: string = co.toLowerCase();
+          const isSelf: boolean = tokens.length >= 2 && tokens.every((tk: string): boolean => coLower.includes(tk));
+          if (!isSelf && co.length >= 3) {
+            coAuthorMap.set(co, (coAuthorMap.get(co) ?? 0) + 1);
+          }
+        }
+      }
+
+      papers.sort((a: HitAcademicPaper, b: HitAcademicPaper): number => {
+        if (b.year !== a.year) return b.year - a.year;
+        return b.citedBy - a.citedBy;
+      });
+
+      const curYear: number = new Date().getFullYear();
+      const recentYears: HitAcademicYearCount[] = [];
+      for (let y: number = curYear - 5; y <= curYear; y++) {
+        recentYears.push(new HitAcademicYearCount(y, yearMap.get(y) ?? 0));
+      }
+
+      const venueEntries: [string, number][] = Array.from(venueMap.entries());
+      venueEntries.sort((a: [string, number], b: [string, number]): number => b[1] - a[1]);
+      const coEntries: [string, number][] = Array.from(coAuthorMap.entries());
+      coEntries.sort((a: [string, number], b: [string, number]): number => b[1] - a[1]);
+
+      profile.matchedPaperCount = papers.length;
+      profile.totalCitations = totalCitations;
+      profile.yearlyCounts = recentYears;
+      profile.topVenues = venueEntries.slice(0, 5).map((e: [string, number]): string => e[0]);
+      profile.coAuthors = coEntries.slice(0, 6).map((e: [string, number]): string => e[0]);
+      profile.papers = papers.slice(0, 12);
+      profile.statusNote = papers.length > 0
+        ? ('Crossref 严格核验哈工大署名论文 ' + papers.length.toString() + ' 篇（检索名：' + authorQuery + '）')
+        : ('暂未在 Crossref 匹配到「' + authorQuery + '」的哈工大英文署名论文（可能以中文期刊或涉密项目为主）');
+      return profile;
+    } catch (_) {
+      profile.statusNote = 'Crossref 数据解析异常，请稍后重试';
+      return profile;
+    }
+  }
+
+  static resolveAcademicAuthorQuery(card: HitPersonCard, detail: HitPersonDetail | undefined): string {
+    const en: string = card.englishName.replace(/[^a-zA-Z\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (en.length >= 3 && en.includes(' ')) {
+      return en;
+    }
+    const email: string = detail?.email ?? '';
+    const emailPrefix: string = email.includes('@') ? email.split('@')[0].replace(/[^a-zA-Z._-]/g, '') : '';
+    const cleanEmail: string = emailPrefix.replace(/[._-]+/g, ' ').trim();
+    if (cleanEmail.length >= 4 && cleanEmail.includes(' ')) {
+      return cleanEmail;
+    }
+    if (en.length >= 3) {
+      return en;
+    }
+    const slug: string = card.urlSlug.replace(/[^a-zA-Z_-]/g, ' ').replace(/[_-]+/g, ' ').trim();
+    return slug.length >= 3 ? slug : '';
+  }
+
+  private static async httpGetJson(url: string): Promise<string> {
+    let session: rcp.Session | undefined = undefined;
+    try {
+      session = rcp.createSession({
+        requestConfiguration: {
+          transfer: {
+            autoRedirect: true,
+            timeout: { connectMs: 10000, transferMs: 12000 }
+          }
+        }
+      });
+      const req: rcp.Request = new rcp.Request(url, 'GET', {
+        'User-Agent': 'HITGrad/2.0 (mailto:hitgrad@hitgrad.online)',
+        'Accept': 'application/json'
+      });
+      const resp: rcp.Response = await session.fetch(req);
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return resp.toString() ?? '';
+      }
+      return '';
+    } catch (_) {
+      return '';
+    } finally {
+      if (session !== undefined) {
+        try {
+          session.close();
+        } catch (_) {
+        }
+      }
+    }
+  }
+
+  static demoAcademicProfile(card: HitPersonCard): HitAcademicProfile {
+    const p: HitAcademicProfile = new HitAcademicProfile();
+    const curYear: number = new Date().getFullYear();
+    p.queryName = card.englishName.length > 0 ? card.englishName : 'Zhiyuan Zhang';
+    p.matchedPaperCount = 12;
+    p.totalCitations = 326;
+    p.yearlyCounts = [
+      new HitAcademicYearCount(curYear - 5, 1),
+      new HitAcademicYearCount(curYear - 4, 2),
+      new HitAcademicYearCount(curYear - 3, 2),
+      new HitAcademicYearCount(curYear - 2, 3),
+      new HitAcademicYearCount(curYear - 1, 3),
+      new HitAcademicYearCount(curYear, 1)
+    ];
+    p.topVenues = ['IEEE Transactions on Industrial Electronics', 'IEEE/ASME Transactions on Mechatronics', 'Mechanical Systems and Signal Processing'];
+    p.coAuthors = ['Minghao Li', 'Wei Chen', 'Yufeng Sun', 'Haoran Liu'];
+    const p1: HitAcademicPaper = new HitAcademicPaper();
+    p1.title = 'High-Precision Robust Control for Intelligent Aerospace Actuators (本地示例)';
+    p1.venue = 'IEEE Transactions on Industrial Electronics';
+    p1.year = curYear - 1;
+    p1.citedBy = 48;
+    p1.doi = '10.1109/tie.demo.2026';
+    p1.doiUrl = 'https://doi.org/';
+    p1.authors = [p.queryName, 'Minghao Li', 'Wei Chen'];
+    const p2: HitAcademicPaper = new HitAcademicPaper();
+    p2.title = 'Digital Twin Modeling and Health Monitoring of Complex Structures (本地示例)';
+    p2.venue = 'Mechanical Systems and Signal Processing';
+    p2.year = curYear - 2;
+    p2.citedBy = 64;
+    p2.doi = '10.1016/j.ymssp.demo.2025';
+    p2.doiUrl = 'https://doi.org/';
+    p2.authors = ['Wei Chen', p.queryName, 'Yufeng Sun'];
+    p.papers = [p1, p2];
+    p.statusNote = '本地示例模式下的模拟学术画像（登录后自动直连 Crossref 公开论文库）';
+    return p;
   }
 
   private static async httpGet(url: string): Promise<string> {

@@ -40,6 +40,22 @@
         ]
       }
     ],
+    "extensionAbilities": [
+      {
+        "name": "HitWidgetAbility",
+        "srcEntry": "./ets/entryformability/HitWidgetAbility.ets",
+        "label": "$string:widget_display_name",
+        "description": "$string:widget_desc",
+        "type": "form",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
+      }
+    ],
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET"

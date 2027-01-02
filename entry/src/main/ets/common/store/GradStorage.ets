@@ -50,6 +50,7 @@ import {
   ResearchHubState,
   ResearchOutputItem
 } from '../../feature/research/ResearchHubModels';
+import { RainHomeworkItem, RainSyncReport } from '../../feature/campus/RainClassroomService';
 import { DATA_REVISION_KEY } from '../theme/GradTheme';
 
 const STORE_NAME: string = 'hit_grad_store';
@@ -72,6 +73,7 @@ const KEY_CARD_SNAPSHOT: string = 'grad_card_snapshot_v1';
 const KEY_FRIEND_ENTRIES: string = 'grad_friend_entries_v1';
 const KEY_PROFILE: string = 'grad_profile_v1';
 const KEY_RESEARCH_HUB: string = 'grad_research_hub_v1';
+const KEY_RAIN_REPORT: string = 'grad_rain_report_v1';
 
 interface KvPair {
   k: string;
@@ -1188,6 +1190,84 @@ export class GradStorage {
       await this.writeString(KEY_RESEARCH_HUB, JSON.stringify(obj['researchHub']));
     }
     return '已恢复 ' + ttCount.toString() + ' 份课表、' + taskCount.toString() + ' 条待办、' + examCount.toString() + ' 场考试及科研台账';
+  }
+
+  /** 读取本地缓存的长江雨课堂作业/考试同步结果（供今日页统一 DDL 雷达与桌面卡片直接展示）。 */
+  async loadRainReport(): Promise<RainSyncReport | undefined> {
+    const raw: string = await this.readString(KEY_RAIN_REPORT);
+    if (raw.length === 0) return undefined;
+    try {
+      const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      const rep: RainSyncReport = new RainSyncReport();
+      rep.courseCount = Number(obj['courseCount'] ?? 0) || 0;
+      rep.syncedAt = Number(obj['syncedAt'] ?? 0) || 0;
+      rep.accountId = String(obj['accountId'] ?? '');
+      rep.note = String(obj['note'] ?? '');
+      const rawItems: Object = obj['items'];
+      if (Array.isArray(rawItems)) {
+        const arr: Object[] = rawItems as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          const r: Record<string, Object> = arr[i] as Record<string, Object>;
+          const it: RainHomeworkItem = new RainHomeworkItem();
+          it.id = String(r['id'] ?? '');
+          it.courseName = String(r['courseName'] ?? '');
+          it.title = String(r['title'] ?? '');
+          it.kind = String(r['kind'] ?? 'homework');
+          it.deadlineMs = Number(r['deadlineMs'] ?? 0) || 0;
+          it.deadlineText = String(r['deadlineText'] ?? '');
+          it.submitted = r['submitted'] === true;
+          it.url = String(r['url'] ?? '');
+          if (it.title.length > 0) rep.items.push(it);
+        }
+      }
+      return rep;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  async saveRainReport(report: RainSyncReport | undefined): Promise<void> {
+    if (report === undefined) {
+      await this.writeString(KEY_RAIN_REPORT, '');
+      return;
+    }
+    await this.writeString(KEY_RAIN_REPORT, JSON.stringify(report));
+  }
+
+  /** 安全退出本地演示模式：清除合成示例课表/成绩/待办/考试/卡片，不误删用户自己录入的真实数据。 */
+  async exitDemoModeCleanly(): Promise<void> {
+    const sess: GradSession | undefined = await this.loadSession();
+    if (sess?.demoMode === true) {
+      await this.clearSession();
+    }
+    const tts: GradTimetable[] = await this.loadTimetables();
+    const realTts: GradTimetable[] = tts.filter((t: GradTimetable): boolean => !t.id.startsWith('demo_'));
+    if (realTts.length !== tts.length) {
+      await this.saveTimetables(realTts);
+      await this.saveActiveTimetableId(realTts.length > 0 ? realTts[0].id : '');
+    }
+    const grades: GradGradeResult | undefined = await this.loadGradesCache();
+    if (grades !== undefined && grades.items.some((g: GradGradeItem): boolean => g.courseCode.startsWith('DEMO'))) {
+      await this.writeString(KEY_GRADES_CACHE, '');
+    }
+    const tasks: GradTaskItem[] = await this.loadTasks();
+    const realTasks: GradTaskItem[] = tasks.filter((t: GradTaskItem): boolean => !t.id.startsWith('demo_'));
+    if (realTasks.length !== tasks.length) {
+      await this.saveTasks(realTasks);
+    }
+    const exams: GradExamItem[] = await this.loadExams();
+    const realExams: GradExamItem[] = exams.filter((e: GradExamItem): boolean => !e.id.startsWith('demo_'));
+    if (realExams.length !== exams.length) {
+      await this.saveExams(realExams);
+    }
+    const card: CardSnapshot | undefined = await this.loadCardSnapshot();
+    if (card !== undefined && card.studentId === 'DEMO') {
+      await this.writeString(KEY_CARD_SNAPSHOT, '');
+    }
+    const rain: RainSyncReport | undefined = await this.loadRainReport();
+    if (rain !== undefined && rain.accountId === 'DEMO') {
+      await this.saveRainReport(undefined);
+    }
   }
 
   private static decodeStringArray(raw: Object | undefined): string[] {

@@ -93,26 +93,33 @@ export class RainClassroomService {
     } catch (_) {
     }
 
-    // 2. 逐门课程拉取章节作业、测验与考试（最多前 25 门，避免请求过多）
+    // 2. 按每批 5 门并发拉取章节作业、测验与考试（最多前 25 门，比串行提速约 5 倍）
     const limit: number = Math.min(rawCourses.length, 25);
-    for (let i: number = 0; i < limit; i++) {
-      const c: JsonRec = rawCourses[i];
-      const cid: string = String(c['classroom_id'] ?? '').trim();
-      const skuId: string = String(c['course_id'] ?? c['sku_id'] ?? '').trim();
-      const courseName: string = String(c['course_name'] ?? '课程').trim();
-      if (cid.length === 0 || skuId.length === 0) continue;
-
-      const referer: string = RainClassroomService.ORIGIN + '/v2/web/studentLog/' + cid;
-      try {
-        const chapRoot: JsonRec = await RainClassroomService.getJson(
-          '/mooc-api/v1/lms/learn/course/chapter?cid=' + encodeURIComponent(cid) + '&sku_id=' + encodeURIComponent(skuId),
-          cleanCookie,
-          referer
+    const batchSize: number = 5;
+    for (let start: number = 0; start < limit; start += batchSize) {
+      const batch: Promise<RainHomeworkItem[]>[] = [];
+      const end: number = Math.min(start + batchSize, limit);
+      for (let i: number = start; i < end; i++) {
+        const c: JsonRec = rawCourses[i];
+        const cid: string = String(c['classroom_id'] ?? '').trim();
+        const skuId: string = String(c['course_id'] ?? c['sku_id'] ?? '').trim();
+        const courseName: string = String(c['course_name'] ?? '课程').trim();
+        if (cid.length === 0 || skuId.length === 0) continue;
+        const referer: string = RainClassroomService.ORIGIN + '/v2/web/studentLog/' + cid;
+        batch.push(
+          RainClassroomService.getJson(
+            '/mooc-api/v1/lms/learn/course/chapter?cid=' + encodeURIComponent(cid) + '&sku_id=' + encodeURIComponent(skuId),
+            cleanCookie,
+            referer
+          ).then((chapRoot: JsonRec): RainHomeworkItem[] => {
+            const chapData: JsonRec = RainClassroomService.unwrapData(chapRoot);
+            return RainClassroomService.extractChapterLeaves(chapData, cid, courseName);
+          }).catch((): RainHomeworkItem[] => [])
         );
-        const chapData: JsonRec = RainClassroomService.unwrapData(chapRoot);
-        const extracted: RainHomeworkItem[] = RainClassroomService.extractChapterLeaves(
-          chapData, cid, courseName
-        );
+      }
+      const settled: RainHomeworkItem[][] = await Promise.all(batch);
+      for (let bIdx: number = 0; bIdx < settled.length; bIdx++) {
+        const extracted: RainHomeworkItem[] = settled[bIdx];
         for (let k: number = 0; k < extracted.length; k++) {
           const it: RainHomeworkItem = extracted[k];
           if (it.submitted) continue;
@@ -121,7 +128,6 @@ export class RainClassroomService {
             dedup.set(it.id, it);
           }
         }
-      } catch (_) {
       }
     }
 

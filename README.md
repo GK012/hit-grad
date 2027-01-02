@@ -41,6 +41,26 @@
 
 ---
 
+### 🚀 v2.0.0 桌面万能卡片、跨模块联动、导师学术画像与全流程新手体验重构
+
+1. **校园卡充值流畅度与支付跳转彻底修复**
+   - 升级内置浏览器 [WebBrowserPage.ets](entry/src/main/ets/pages/WebBrowserPage.ets)（新增 `onLoadIntercept` 全协议外部应用交接、`intent://` 规范化、关闭多窗口丢 POST 表单问题、注入 `window.open` / `target="_blank"` 兼容脚本，并放行校内/支付页跨站 Cookie），解决在哈工大校园卡官方服务大厅选择支付宝付款时未能拉起支付宝客户端的问题，并在支付页提供一键系统浏览器兜底条。
+   - 校园卡页（[CampusCardPage.ets](entry/src/main/ets/pages/CampusCardPage.ets)）升级为「有缓存秒开仪表盘 + 后台静默刷新」，告别每次打开先闪原始门户登录页的卡顿。
+2. **原生鸿蒙桌面万能卡片（`FormExtensionAbility`）**
+   - 支持 `2×2` 与 `2×4` 桌面服务卡片（[WidgetCard.ets](entry/src/main/ets/widget/pages/WidgetCard.ets)），桌面直览正在上课/下一节课、教学楼变动预警、临近 DDL 与校园卡余额；点击卡片直接跳入对应标签页。
+3. **跨模块智能联动（[CampusLinkEngine.ets](entry/src/main/ets/feature/campus/CampusLinkEngine.ets)）**
+   - **封楼/停电自动联动课表**：71 校站近期紧急/封楼通知自动交叉匹配当日课表教室，在「今日」首页与桌面卡片亮灯预警并一键查看原文；
+   - **统一动态 DDL 雷达**：自动合并考试、长江雨课堂未交作业（5 路并发加速 + 本地持久化缓存）、科研成果三段式截稿与培养里程碑；
+   - **全局 Spotlight 万能速搜** & **一二校区/科学园校车实时倒计时与空教室面板**。
+4. **导师「真实学术画像」与科研「一键组会周报」**
+   - 「查人员」新增免 API Key 的 **Crossref 学术画像**页签（严格核验哈工大署名论文、近 6 年发文趋势、高频顶刊、核心合作团队与代表作 DOI 直达）；
+   - 「科研中枢」修复勾选培养清单丢失模板链接与成果卡片不可编辑两处隐患，并新增**一键生成周五组会周报**（自动汇总实践进展、成果状态与下周节点）。
+5. **新手友好度大改造与平板/PC 自适应布局**
+   - 新增首次启动 2 步新手引导向导（[OnboardingSheet.ets](entry/src/main/ets/components/OnboardingSheet.ets)），全应用清除 `yjsgl` / `gcourse` / `BYOK` 等工程术语，空课表与示例模式退出清理全部优化；
+   - 鸿蒙平板 / 折叠屏 / 2in1（`≥600vp`）自动切换左侧边导航栏，提升大屏操控体验。
+
+---
+
 ### ✨ v1.4.1 学术科研中枢、公开查人员、校园卡与全端兼容性升级
 
 > ✅ `v1.4.1`（`1040100`）已于 `2026-12-30` 通过华为应用市场邀请测试实机审核（Mate 60 / MateBook Pro 全端通过）并发布上线，可在 HarmonyOS NEXT 手机 / 平板 / PC 上一键安装体验！

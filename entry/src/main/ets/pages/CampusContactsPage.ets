@@ -55,7 +55,7 @@ struct CampusContactsPage {
     const params: Object | undefined = this.getUIContext().getRouter().getParams();
     if (params !== undefined && params !== null) {
       const rec: Record<string, string> = params as Record<string, string>;
-      const initQ: string = (rec['query'] ?? '').trim();
+      const initQ: string = (rec['query'] ?? rec['initialQuery'] ?? '').trim();
       if (initQ.length > 0) {
         this.query = initQ;
         this.refreshSearch();
@@ -208,7 +208,6 @@ struct CampusContactsPage {
           });
         }
       }
-      .width('100%')
       .padding({ left: 12, right: 10, top: 2, bottom: 2 })
       .margin({ left: 16, right: 16, top: 8, bottom: 6 })
       .backgroundColor(GradTheme.SURFACE)

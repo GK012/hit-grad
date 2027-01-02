@@ -12,7 +12,7 @@ import { curves, uiMaterial } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { webview } from '@kit.ArkWeb';
-import { ComplianceContent } from '../common/compliance/ComplianceContent';
+import { ComplianceConfig, ComplianceContent } from '../common/compliance/ComplianceContent';
 import {
   BellPeriod,
   defaultBenbuGradSchedule,
@@ -36,7 +36,9 @@ import {
   NAV_BAR_KEY,
   SafeSystemMaterialModifier,
   STATUS_BAR_KEY,
-  SYSTEM_DARK_KEY
+  SYSTEM_DARK_KEY,
+  WIDGET_TARGET_TAB_KEY,
+  WINDOW_WIDTH_VP_KEY
 } from '../common/theme/GradTheme';
 import { GradHaptics } from '../common/util/GradHaptics';
 import {
@@ -56,22 +58,34 @@ import {
   HitWeatherService
 } from '../feature/campus/HitWeatherService';
 import { CardSnapshot, createDemoCardSnapshot } from '../feature/card/BenbuCardService';
-import { MarketAiConfig } from '../common/model/MarketModels';
+import { MarketAiConfig, MarketIntelItem } from '../common/model/MarketModels';
 import {
   BaseOption,
   ENTERPRISE_CITY_KEYS,
   ENTERPRISE_CITY_LABELS,
   GRAD_BASE_OPTIONS,
   GRAD_TRACK_OPTIONS,
+  GradBaseId,
   GradProfileConfig,
+  GradTrackId,
   HIT_CWC_URL,
   ResearchHeroSummary,
   ResearchHubHelper,
   ResearchHubState,
   TrackOption
 } from '../feature/research/ResearchHubModels';
+import {
+  BuildingCourseAlert,
+  CampusLinkEngine,
+  UnifiedDeadlineItem
+} from '../feature/campus/CampusLinkEngine';
+import { RainSyncReport } from '../feature/campus/RainClassroomService';
+import { WidgetBridge } from '../widget/WidgetBridge';
 import { MarketIntelTab } from '../components/MarketIntelTab';
 import { LiquidTabBar, LiquidTabDef } from '../components/LiquidTabBar';
+import { OnboardingSheet } from '../components/OnboardingSheet';
+import { SpotlightSheet } from '../components/SpotlightSheet';
+import { ShuttleAndRoomsSheet } from '../components/ShuttleAndRoomsSheet';
 
 const PERIOD_ROW_HEIGHT: number = 58;
 const TIME_COL_WIDTH: number = 42;
@@ -148,8 +162,17 @@ struct Home {
   @StorageProp(NAV_BAR_KEY) navBarInset: number = 24;
   @StorageProp(DATA_REVISION_KEY) @Watch('onDataChanged') dataRevision: number = 0;
   @StorageProp(SYSTEM_DARK_KEY) systemIsDark: boolean = false;
+  @StorageProp(WINDOW_WIDTH_VP_KEY) windowWidthVp: number = 390;
+  @StorageProp(WIDGET_TARGET_TAB_KEY) @Watch('onWidgetTabTarget') widgetTargetTab: number = -1;
 
   @State currentTab: number = 0;
+  @State marketItems: MarketIntelItem[] = [];
+  @State rainReport: RainSyncReport | undefined = undefined;
+  @State buildingAlerts: BuildingCourseAlert[] = [];
+  @State unifiedDdls: UnifiedDeadlineItem[] = [];
+  @State showOnboarding: boolean = false;
+  @State showSpotlight: boolean = false;
+  @State showShuttle: boolean = false;
   @State session: GradSession | undefined = undefined;
   @State timetables: GradTimetable[] = [];
   @State activeTimetable: GradTimetable | undefined = undefined;
@@ -350,8 +373,24 @@ struct Home {
     .shadow({ radius: 24, color: '#28000000', offsetX: 0, offsetY: 8 })
   }
 
+  private isWideScreen(): boolean {
+    return this.windowWidthVp >= 600;
+  }
+
   private bottomReserve(): number {
-    return NAV_BAR_HEIGHT + Math.max(10, this.navBarInset) + 16;
+    return this.isWideScreen() ? 24 : (NAV_BAR_HEIGHT + Math.max(10, this.navBarInset) + 16);
+  }
+
+  onWidgetTabTarget(): void {
+    if (this.widgetTargetTab >= 0 && this.widgetTargetTab <= 4) {
+      const target: number = this.widgetTargetTab;
+      AppStorage.setOrCreate(WIDGET_TARGET_TAB_KEY, -1);
+      this.currentTab = target;
+      try {
+        this.tabsCtrl.changeIndex(target);
+      } catch (_) {
+      }
+    }
   }
 
   async aboutToAppear(): Promise<void> {
@@ -361,9 +400,13 @@ struct Home {
     this.privacyLoaded = true;
     await this.reloadAll(true);
     this.applyThemeMode(this.appearance.themeMode);
+    this.onWidgetTabTarget();
     // 严格遵守应用市场隐私合规：未同意隐私政策前绝不发起任何网络请求
     if (this.privacyAccepted) {
       void this.refreshWeather(false);
+      if (!this.profile.configured && !(this.session !== undefined && this.session.isLoggedIn())) {
+        this.showOnboarding = true;
+      }
     }
     this.clockTimer = setInterval(() => {
       this.nowMs = Date.now();
@@ -387,6 +430,21 @@ struct Home {
     await GradStorage.getInstance().setPrivacyAccepted(true);
     this.privacyAccepted = true;
     void this.refreshWeather(false);
+    if (!this.profile.configured && !(this.session !== undefined && this.session.isLoggedIn())) {
+      this.showOnboarding = true;
+    }
+  }
+
+  private async applyOnboardingProfile(track: GradTrackId, baseId: GradBaseId): Promise<void> {
+    const next: GradProfileConfig = new GradProfileConfig();
+    next.track = track;
+    next.baseId = baseId;
+    next.enterpriseCityKey = this.profile.enterpriseCityKey;
+    next.customBaseName = this.profile.customBaseName;
+    next.schoolAdvisor = this.profile.schoolAdvisor;
+    next.enterpriseAdvisor = this.profile.enterpriseAdvisor;
+    next.configured = true;
+    await this.saveProfileUpdate(next, true);
   }
 
   private async declinePrivacyAndExit(): Promise<void> {
@@ -510,9 +568,30 @@ struct Home {
       GradEasService.computeGradeSummary(gradesCache.items) : new GradGradeSummary();
     this.cardSnapshot = this.session?.demoMode === true ?
       createDemoCardSnapshot(Date.now()) : await store.loadCardSnapshot();
+    this.marketItems = await store.loadMarketItems();
+    this.rainReport = await store.loadRainReport();
     this.nowMs = Date.now();
     this.todaySlots = GradTimeUtils.todaySlots(this.activeTimetable, this.nowMs);
     this.researchHero = ResearchHubHelper.buildHeroSummary(this.researchHub, this.profile, this.nowMs);
+    const todayCoursesRaw: GradCourse[] = this.todaySlots.map((s: TodayCourseSlot): GradCourse => s.course);
+    this.buildingAlerts = CampusLinkEngine.matchBuildingAlerts(
+      todayCoursesRaw.length > 0 ? todayCoursesRaw : (this.activeTimetable?.courses ?? []),
+      this.marketItems,
+      this.nowMs
+    );
+    this.unifiedDdls = CampusLinkEngine.collectUnifiedDeadlines(
+      this.exams,
+      this.tasks,
+      this.rainReport,
+      this.researchHub,
+      this.nowMs,
+      30
+    );
+    try {
+      const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
+      void WidgetBridge.syncFromStorage(ctx);
+    } catch (_) {
+    }
     if (resetWeek || (this.activeTimetable !== undefined && this.activeTimetable.id !== prevId)) {
       const curW: number = GradTimeUtils.currentWeek(this.activeTimetable, this.nowMs);
       const targetW: number = Math.max(1, Math.min(this.maxTimetableWeeks(), curW));
@@ -1006,7 +1085,11 @@ struct Home {
 
   private async logout(): Promise<void> {
     const wasDemo: boolean = this.session?.demoMode === true;
-    await GradStorage.getInstance().clearSession();
+    if (wasDemo) {
+      await GradStorage.getInstance().exitDemoModeCleanly();
+    } else {
+      await GradStorage.getInstance().clearSession();
+    }
     if (!wasDemo) {
       try {
         await webview.WebCookieManager.clearAllCookies();
@@ -1064,61 +1147,107 @@ struct Home {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      // 主内容 5 Tab 容器（barHeight=0 交由底部自定义 LiquidTabBar 承担液态透镜滑移 + 拖拽拉伸物理动效）
-      Tabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsCtrl }) {
-        TabContent() {
-          this.todayTab();
+      // 响应式布局：平板/折叠屏/2in1（≥600vp）自动切换左侧边导航栏，手机端保持液态玻璃悬浮底栏
+      Row() {
+        if (this.isWideScreen()) {
+          Column({ space: 8 }) {
+            Text('工大研')
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(GradTheme.PRIMARY)
+              .margin({ top: this.statusBarInset + 10, bottom: 12 });
+            ForEach(HOME_TAB_DEFS, (item: LiquidTabDef, idx: number) => {
+              Column({ space: 3 }) {
+                SymbolGlyph(this.currentTab === idx ? item.activeIcon : item.icon)
+                  .fontSize(20)
+                  .fontColor([this.currentTab === idx ? GradTheme.PRIMARY : GradTheme.TEXT_MUTED]);
+                Text(item.label)
+                  .fontSize(11)
+                  .fontWeight(this.currentTab === idx ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.currentTab === idx ? GradTheme.PRIMARY : GradTheme.TEXT_MUTED);
+              }
+              .width(64)
+              .height(54)
+              .borderRadius(16)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor(this.currentTab === idx ? GradTheme.PRIMARY_SOFT : Color.Transparent)
+              .onClick(() => {
+                GradHaptics.tick();
+                this.currentTab = idx;
+                try {
+                  this.tabsCtrl.changeIndex(idx);
+                } catch (_) {
+                }
+              });
+            }, (item: LiquidTabDef) => item.label);
+            Blank();
+          }
+          .width(82)
+          .height('100%')
+          .backgroundColor(GradTheme.SURFACE)
+          .border({ width: { right: 0.6 }, color: GradTheme.DIVIDER });
         }
 
-        TabContent() {
-          this.timetableTab();
-        }
+        // 主内容 5 Tab 容器
+        Tabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsCtrl }) {
+          TabContent() {
+            this.todayTab();
+          }
 
-        TabContent() {
-          MarketIntelTab();
-        }
+          TabContent() {
+            this.timetableTab();
+          }
 
-        TabContent() {
-          this.academicTab();
-        }
+          TabContent() {
+            MarketIntelTab();
+          }
 
-        TabContent() {
-          this.mineTab();
-        }
-      }
-      .vertical(false)
-      .barPosition(BarPosition.End)
-      .barHeight(0)
-      .scrollable(false)
-      .animationCurve(GradTheme.springSmooth())
-      .onChange((index: number) => {
-        if (this.currentTab !== index) {
-          GradHaptics.tick();
-        }
-        this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
-          this.currentTab = index;
-        });
-      })
-      .width('100%')
-      .height('100%');
+          TabContent() {
+            this.academicTab();
+          }
 
-      // 悬浮液态玻璃透镜底栏（支持点击弹簧滑移 + 手指横向拖扫 + 边界果冻拉伸）
-      LiquidTabBar({
-        items: HOME_TAB_DEFS,
-        currentIndex: this.currentTab,
-        isDark: this.isDarkTheme(),
-        liquidGlass: this.appearance.liquidGlass,
-        navBarInset: this.navBarInset,
-        onSelect: (index: number) => {
+          TabContent() {
+            this.mineTab();
+          }
+        }
+        .vertical(false)
+        .barPosition(BarPosition.End)
+        .barHeight(0)
+        .scrollable(false)
+        .animationCurve(GradTheme.springSmooth())
+        .onChange((index: number) => {
+          if (this.currentTab !== index) {
+            GradHaptics.tick();
+          }
           this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
             this.currentTab = index;
           });
-          try {
-            this.tabsCtrl.changeIndex(index);
-          } catch (_) {
+        })
+        .layoutWeight(1)
+        .height('100%');
+      }
+      .width('100%')
+      .height('100%');
+
+      // 手机端：悬浮液态玻璃透镜底栏
+      if (!this.isWideScreen()) {
+        LiquidTabBar({
+          items: HOME_TAB_DEFS,
+          currentIndex: this.currentTab,
+          isDark: this.isDarkTheme(),
+          liquidGlass: this.appearance.liquidGlass,
+          navBarInset: this.navBarInset,
+          onSelect: (index: number) => {
+            this.getUIContext().animateTo({ curve: GradTheme.springFast() }, () => {
+              this.currentTab = index;
+            });
+            try {
+              this.tabsCtrl.changeIndex(index);
+            } catch (_) {
+            }
           }
-        }
-      });
+        });
+      }
 
       // 课表历史版本与一键恢复半模态
       Column()
@@ -1214,6 +1343,57 @@ struct Home {
           }
         });
 
+      // v2.0 首次启动 2 步新手引导向导
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet(this.showOnboarding, this.onboardingSheetHost(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          preferType: SheetType.BOTTOM,
+          enableFloatingDragBar: true,
+          maskColor: '#33000000',
+          systemMaterial: this.immersiveMaterial(true, true),
+          onDisappear: () => {
+            this.showOnboarding = false;
+          }
+        });
+
+      // v2.0 全局 Spotlight 万能搜索面板
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet(this.showSpotlight, this.spotlightSheetHost(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          preferType: SheetType.BOTTOM,
+          enableFloatingDragBar: true,
+          maskColor: '#33000000',
+          systemMaterial: this.immersiveMaterial(true, true),
+          onDisappear: () => {
+            this.showSpotlight = false;
+          }
+        });
+
+      // v2.0 一二校区校车实时倒计时 + 空教室面板
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet(this.showShuttle, this.shuttleSheetHost(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          preferType: SheetType.BOTTOM,
+          enableFloatingDragBar: true,
+          maskColor: '#33000000',
+          systemMaterial: this.immersiveMaterial(true, true),
+          onDisappear: () => {
+            this.showShuttle = false;
+          }
+        });
+
       // 当周课表分享图预览浮层
       if (this.showSnapshotPreview) {
         this.snapshotPreviewOverlay();
@@ -1273,39 +1453,194 @@ struct Home {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1);
 
-        // 常驻校区/基地实时天气胶囊（免定位权限，自动按基地切换城市）
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.sun_max'))
-            .fontSize(13)
-            .fontColor([GradTheme.PRIMARY]);
-          Text(this.campusWeather !== undefined ?
-            this.campusWeather.campusName.replace(/校区|高研院|研究院|基地/g, '') + ' ' +
-              this.campusWeather.currentTempC.toString() + '°C ' + this.campusWeather.currentDesc :
-            '基地天气')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(GradTheme.PRIMARY);
-        }
-        .height(34)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(17)
-        .backgroundColor(GradTheme.PRIMARY_SOFT)
-        .clickEffect(GradTheme.lightPressFeedback())
-        .accessibilityText('刷新当前常驻校区或基地天气')
-        .onClick(() => {
-          void this.refreshWeather(true);
-          this.getUIContext().getPromptAction().showToast({
-            message: '正在刷新' + (this.campusWeather?.campusName ?? '校区') + '天气…'
+        // 顶部快捷动作：全局 Spotlight 搜索 + 校车 + 天气
+        Row({ space: 6 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(15)
+              .fontColor([GradTheme.PRIMARY]);
+          }
+          .width(34)
+          .height(34)
+          .backgroundColor(GradTheme.PRIMARY_SOFT)
+          .accessibilityText('全局搜索课程、楼宇、通知与导师')
+          .onClick(() => {
+            GradHaptics.tick();
+            this.showSpotlight = true;
           });
-        });
+
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.sun_max'))
+              .fontSize(13)
+              .fontColor([GradTheme.PRIMARY]);
+            Text(this.campusWeather !== undefined ?
+              this.campusWeather.campusName.replace(/校区|高研院|研究院|基地/g, '') + ' ' +
+                this.campusWeather.currentTempC.toString() + '°C ' + this.campusWeather.currentDesc :
+              '基地天气')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(GradTheme.PRIMARY);
+          }
+          .height(34)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(17)
+          .backgroundColor(GradTheme.PRIMARY_SOFT)
+          .clickEffect(GradTheme.lightPressFeedback())
+          .accessibilityText('刷新当前常驻校区或基地天气')
+          .onClick(() => {
+            void this.refreshWeather(true);
+            this.getUIContext().getPromptAction().showToast({
+              message: '正在刷新' + (this.campusWeather?.campusName ?? '校区') + '天气…'
+            });
+          });
+        }
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: this.statusBarInset + 10, bottom: 12 });
 
       Scroll() {
         Column({ space: 14 }) {
-          // 下一节 / 正在进行的课程 Hero 卡（博士/专项/基地无课时自动切为科研与培养焦点 Hero）
-          this.todayHeroCard();
+          // 示例模式清晰状态条（避免新手混淆示例与真实数据）
+          if (this.session?.demoMode === true) {
+            Row({ space: 8 }) {
+              Text('当前处于离线示例体验模式（模拟课表与数据）')
+                .fontSize(12)
+                .fontColor(GradTheme.PRIMARY)
+                .layoutWeight(1);
+              Text('退出示例')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(GradTheme.PRIMARY)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(8)
+                .backgroundColor(GradTheme.SURFACE)
+                .onClick(() => {
+                  void this.logout();
+                });
+            }
+            .width('100%')
+            .padding({ left: 14, right: 10, top: 9, bottom: 9 })
+            .borderRadius(14)
+            .backgroundColor(GradTheme.PRIMARY_SOFT);
+          }
+
+          // 封楼 / 教学楼变动跨模块自动预警横幅
+          if (this.buildingAlerts.length > 0) {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle_fill'))
+                .fontSize(18)
+                .fontColor([GradTheme.WARNING]);
+              Column({ space: 2 }) {
+                Text('教学楼变动预警 · ' + this.buildingAlerts[0].buildingName)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(GradTheme.WARNING);
+                Text(this.buildingAlerts[0].noticeTitle)
+                  .fontSize(12)
+                  .fontColor(GradTheme.TEXT)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis });
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start);
+              Text('查看 ›')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(GradTheme.WARNING);
+            }
+            .width('100%')
+            .padding(13)
+            .borderRadius(16)
+            .backgroundColor(GradTheme.WARNING_BG)
+            .border({ width: 0.8, color: GradTheme.WARNING })
+            .onClick(() => {
+              const u: string = this.buildingAlerts[0].noticeUrl;
+              if (u.startsWith('http://') || u.startsWith('https://')) {
+                this.openPage('pages/WebBrowserPage', { 'title': this.buildingAlerts[0].noticeTitle, 'url': u });
+              } else {
+                this.currentTab = 2;
+                try { this.tabsCtrl.changeIndex(2); } catch (_) {}
+              }
+            });
+          }
+
+          // 下一节 / 正在进行的课程 Hero 卡（仅在已有课表或开启科研焦点时展示，避免空课表双空态）
+          if (this.activeTimetable !== undefined || this.researchHub.outputs.length > 0) {
+            this.todayHeroCard();
+          }
+
+          // 统一动态 DDL 雷达（自动聚合：考试 + 雨课堂作业 + 科研截稿/里程碑 + 带日期待办）
+          if (this.unifiedDdls.length > 0) {
+            Column({ space: 8 }) {
+              Row() {
+                Text('近期 DDL 雷达')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(GradTheme.TEXT)
+                  .layoutWeight(1);
+                Text('自动聚合考试 · 雨课堂 · 科研')
+                  .fontSize(11)
+                  .fontColor(GradTheme.TEXT_MUTED);
+              }
+              .width('100%');
+
+              Column() {
+                ForEach(this.unifiedDdls.slice(0, 4), (ddl: UnifiedDeadlineItem, idx: number) => {
+                  Row({ space: 10 }) {
+                    Text(ddl.sourceBadge)
+                      .fontSize(10.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(ddl.urgent ? GradTheme.DANGER : GradTheme.PRIMARY)
+                      .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                      .borderRadius(8)
+                      .backgroundColor(ddl.urgent ? GradTheme.DANGER_BG : GradTheme.PRIMARY_SOFT);
+
+                    Column({ space: 2 }) {
+                      Text(ddl.title)
+                        .fontSize(13.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(GradTheme.TEXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis });
+                      if (ddl.subtitle.length > 0 || ddl.dueText.length > 0) {
+                        Text([ddl.subtitle, ddl.dueText].filter((s: string): boolean => s.length > 0).join(' · '))
+                          .fontSize(11.5)
+                          .fontColor(GradTheme.TEXT_SECONDARY)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis });
+                      }
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start);
+
+                    Text(ddl.daysLeft <= 0 ? '今天' : (ddl.daysLeft.toString() + '天'))
+                      .fontSize(12.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(ddl.urgent ? GradTheme.DANGER : GradTheme.PRIMARY);
+                  }
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                  .border(idx > 0 ? { width: { top: 0.5 }, color: GradTheme.DIVIDER } : { width: 0 })
+                  .onClick(() => {
+                    GradHaptics.tick();
+                    if (ddl.source === 'rain') {
+                      this.openPage('pages/RainClassroomPage');
+                    } else if (ddl.source === 'output' || ddl.source === 'milestone') {
+                      this.openPage('pages/ResearchHubPage', { 'tab': ddl.source === 'output' ? 'outputs' : 'timeline' });
+                    } else if (ddl.source === 'exam') {
+                      this.openPage('pages/ExamTaskPage', { 'tab': 'exam' });
+                    } else {
+                      this.openPage('pages/ExamTaskPage', { 'tab': 'task' });
+                    }
+                  });
+                }, (ddl: UnifiedDeadlineItem) => ddl.id);
+              }
+              .width('100%')
+              .glassCard()
+              .borderRadius(18);
+            }
+            .width('100%');
+          }
 
           // 高频状态三联卡：本部显示校园卡，异地基地自动切换为科研台账进度
           Row({ space: 10 }) {
@@ -1374,22 +1709,41 @@ struct Home {
             if (this.activeTimetable === undefined) {
               Column({ space: 10 }) {
                 Text('还没有导入本部研究生课表')
-                  .fontSize(14)
-                  .fontColor(GradTheme.TEXT_SECONDARY);
-                Button('去教务导入课表')
-                  .height(42)
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Color.White)
-                  .backgroundColor(GradTheme.PRIMARY_FILL)
-                  .borderRadius(12)
-                  .onClick(() => {
-                    if (this.session !== undefined && this.session.isLoggedIn()) {
-                      this.openPage('pages/ImportTimetablePage');
-                    } else {
-                      this.openPage('pages/GradLoginPage');
-                    }
-                  });
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(GradTheme.TEXT);
+                Text('登录后 10 秒同步个人课表；也可以先载入示例课表体验完整功能')
+                  .fontSize(12.5)
+                  .fontColor(GradTheme.TEXT_SECONDARY)
+                  .textAlign(TextAlign.Center);
+                Row({ space: 10 }) {
+                  Button('去教务导入课表')
+                    .layoutWeight(1)
+                    .height(42)
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Color.White)
+                    .backgroundColor(GradTheme.PRIMARY_FILL)
+                    .borderRadius(12)
+                    .onClick(() => {
+                      if (this.session !== undefined && this.session.isLoggedIn()) {
+                        this.openPage('pages/ImportTimetablePage');
+                      } else {
+                        this.openPage('pages/GradLoginPage');
+                      }
+                    });
+                  Button('体验示例课表')
+                    .height(42)
+                    .fontSize(13.5)
+                    .fontColor(GradTheme.PRIMARY)
+                    .backgroundColor(GradTheme.PRIMARY_SOFT)
+                    .borderRadius(12)
+                    .padding({ left: 14, right: 14 })
+                    .onClick(() => {
+                      this.promptEnableDemoMode();
+                    });
+                }
+                .width('100%');
               }
               .width('100%')
               .padding(20)
@@ -1926,6 +2280,67 @@ struct Home {
         .width('100%')
         .padding({ left: 16, right: 14, top: this.statusBarInset + 8, bottom: 8 });
 
+        // 无课表时显示清晰新手引导卡，替代大面积空白网格
+        if (this.activeTimetable === undefined) {
+          Column({ space: 12 }) {
+            SymbolGlyph($r('sys.symbol.calendar'))
+              .fontSize(44)
+              .fontColor([GradTheme.PRIMARY]);
+            Text('还没有导入你的课表')
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(GradTheme.TEXT);
+            Text('登录哈工大统一认证即可一键导入本部研究生课表；也可以手动添加课程/组会，或先体验示例课表。')
+              .fontSize(13)
+              .lineHeight(19)
+              .fontColor(GradTheme.TEXT_SECONDARY)
+              .textAlign(TextAlign.Center);
+            Button('一键登录教务并导入课表')
+              .width('100%')
+              .height(44)
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .backgroundColor(GradTheme.PRIMARY_FILL)
+              .borderRadius(13)
+              .onClick(() => {
+                if (this.session !== undefined && this.session.isLoggedIn()) {
+                  this.openPage('pages/ImportTimetablePage');
+                } else {
+                  this.openPage('pages/GradLoginPage');
+                }
+              });
+            Row({ space: 10 }) {
+              Button('先体验示例课表')
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13)
+                .fontColor(GradTheme.PRIMARY)
+                .backgroundColor(GradTheme.PRIMARY_SOFT)
+                .borderRadius(12)
+                .onClick(() => {
+                  this.promptEnableDemoMode();
+                });
+              Button('手动添加一节课')
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13)
+                .fontColor(GradTheme.TEXT)
+                .backgroundColor(GradTheme.SURFACE_ALT)
+                .borderRadius(12)
+                .onClick(() => {
+                  this.openAddCourseModal();
+                });
+            }
+            .width('100%');
+          }
+          .width('100%')
+          .padding(24)
+          .margin({ left: 16, right: 16, top: 24 })
+          .glassCard()
+          .borderRadius(22)
+          .alignItems(HorizontalAlign.Center);
+        } else {
         // 鸿蒙原生跟手 Swiper：手指 1:1 拖拽切换教学周
         Swiper(this.weekSwiperCtrl) {
           ForEach(this.weekNumbers(), (weekNum: number) => {
@@ -1958,6 +2373,7 @@ struct Home {
         })
         .width('100%')
         .layoutWeight(1);
+        }
       }
       .width('100%')
       .height('100%');
@@ -2317,7 +2733,7 @@ struct Home {
                   .fontColor(GradTheme.TEXT);
                 Text(this.session !== undefined && this.session.isLoggedIn() ?
                   '学号：' + (this.session.studentId || '已连接') + ' · 哈尔滨工业大学（本部）' :
-                  '支持统一认证 + HTTPS VPN 自动桥接研究生课程系统')
+                  '使用哈工大统一身份认证一键同步课表与成绩')
                   .fontSize(11.5)
                   .fontColor(GradTheme.TEXT_SECONDARY);
               }
@@ -2338,20 +2754,20 @@ struct Home {
             if (this.session !== undefined && this.session.isLoggedIn()) {
               Row({ space: 8 }) {
                 if (this.session.demoMode) {
-                  Text('本地示例体验模式（离线合成数据）')
+                  Text('本地示例体验模式（离线模拟数据）')
                     .fontSize(11)
                     .fontColor(GradTheme.PRIMARY)
                     .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                     .borderRadius(8)
                     .backgroundColor(GradTheme.PRIMARY_SOFT);
                 } else {
-                  Text('yjsgl: 已连接')
+                  Text('研究生系统已连接')
                     .fontSize(11)
                     .fontColor(GradTheme.SUCCESS)
                     .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                     .borderRadius(8)
                     .backgroundColor(GradTheme.SUCCESS_BG);
-                  Text(this.session.hasGcourseSession() ? 'gcourse: 已打通' : 'gcourse: 导入时自动桥接')
+                  Text(this.session.hasGcourseSession() ? '课表成绩通道已就绪' : '导课表时自动连接')
                     .fontSize(11)
                     .fontColor(this.session.hasGcourseSession() ? GradTheme.SUCCESS : GradTheme.WARNING)
                     .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -2375,6 +2791,58 @@ struct Home {
           .padding(14)
           .glassCard()
           .borderRadius(20);
+
+          // v2.0 快捷工具条：全局 Spotlight 搜索 + 一二校区校车与空教室
+          Row({ space: 10 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(17)
+                .fontColor([GradTheme.PRIMARY]);
+              Column({ space: 1 }) {
+                Text('全局速搜')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(GradTheme.TEXT);
+                Text('课程/通知/办事/导师')
+                  .fontSize(11)
+                  .fontColor(GradTheme.TEXT_SECONDARY);
+              }
+              .alignItems(HorizontalAlign.Start);
+            }
+            .layoutWeight(1)
+            .padding(12)
+            .glassCard()
+            .borderRadius(16)
+            .onClick(() => {
+              GradHaptics.tick();
+              this.showSpotlight = true;
+            });
+
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.car'))
+                .fontSize(17)
+                .fontColor([GradTheme.SUCCESS]);
+              Column({ space: 1 }) {
+                Text('校车与空教室')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(GradTheme.TEXT);
+                Text('一二校区倒计时')
+                  .fontSize(11)
+                  .fontColor(GradTheme.TEXT_SECONDARY);
+              }
+              .alignItems(HorizontalAlign.Start);
+            }
+            .layoutWeight(1)
+            .padding(12)
+            .glassCard()
+            .borderRadius(16)
+            .onClick(() => {
+              GradHaptics.tick();
+              this.showShuttle = true;
+            });
+          }
+          .width('100%');
 
           // 硕博培养与科研台账 Featured Bento 卡（全人群可用，博士/专项/异地基地置顶强调）
           this.researchHubWorkbenchCard();
@@ -3204,12 +3672,27 @@ struct Home {
               .padding({ left: 4 });
             Column() {
               this.actionRow({
-                title: '隐私政策与用户协议', subtitle: '查看数据保护说明、撤回同意与清除数据', divider: false, onTap: () => {
+                title: '鸿蒙桌面万能卡片',
+                subtitle: '长按桌面空白处 → 添加服务卡片 → 搜索「工大研助手」（支持 2×2 / 2×4）',
+                divider: false,
+                onTap: () => {
+                  try {
+                    const ctx: common.Context = this.getUIContext().getHostContext() as common.Context;
+                    void WidgetBridge.syncFromStorage(ctx);
+                  } catch (_) {
+                  }
+                  this.getUIContext().getPromptAction().showToast({
+                    message: '已刷新桌面卡片快照！可在手机桌面双指捏合 → 服务卡片添加「工大研今日日程」'
+                  });
+                }
+              });
+              this.actionRow({
+                title: '隐私政策与用户协议', subtitle: '查看数据保护说明、撤回同意与清除数据', divider: true, onTap: () => {
                   this.openPage('pages/PrivacyPolicyPage', { 'tab': 'privacy' });
                 }
               });
               this.actionRow({
-                title: '关于工大研助手', subtitle: 'v1.5.0 · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
+                title: '关于工大研助手', subtitle: 'v' + ComplianceConfig.APP_VERSION + ' · 非官方声明、联系开发者与备案信息', divider: true, onTap: () => {
                   this.openPage('pages/AboutPage');
                 }
               });
@@ -4456,5 +4939,78 @@ struct Home {
     }
     .width('100%')
     .height('100%');
+  }
+
+  @Builder
+  private onboardingSheetHost() {
+    OnboardingSheet({
+      initialTrack: this.profile.track,
+      initialBase: this.profile.baseId,
+      onFinishLogin: (track: GradTrackId, baseId: GradBaseId) => {
+        this.showOnboarding = false;
+        void this.applyOnboardingProfile(track, baseId).then(() => {
+          this.openPage('pages/GradLoginPage');
+        });
+      },
+      onFinishDemo: (track: GradTrackId, baseId: GradBaseId) => {
+        this.showOnboarding = false;
+        void this.applyOnboardingProfile(track, baseId).then(() => {
+          void this.enableDemoMode();
+        });
+      },
+      onFinishSkip: (track: GradTrackId, baseId: GradBaseId) => {
+        this.showOnboarding = false;
+        void this.applyOnboardingProfile(track, baseId);
+      }
+    });
+  }
+
+  @Builder
+  private spotlightSheetHost() {
+    SpotlightSheet({
+      timetable: this.activeTimetable,
+      notices: this.marketItems,
+      onClose: () => {
+        this.showSpotlight = false;
+      },
+      onSelectCourse: (course: GradCourse) => {
+        this.openCourseDetail(course);
+      },
+      onSelectBuilding: (building: HitBuildingInfo) => {
+        void this.navigateToClassroom(building.name);
+      },
+      onSelectNotice: (notice: MarketIntelItem) => {
+        if (notice.sourceUrl.startsWith('http://') || notice.sourceUrl.startsWith('https://')) {
+          this.openPage('pages/WebBrowserPage', { 'title': notice.title, 'url': notice.sourceUrl });
+        } else {
+          this.currentTab = 2;
+          try { this.tabsCtrl.changeIndex(2); } catch (_) {}
+        }
+      },
+      onSelectContact: (q: string) => {
+        this.openPage('pages/CampusContactsPage', { 'initialQuery': q });
+      },
+      onSelectPeople: (q: string) => {
+        this.openPage('pages/PeopleSearchPage', { 'initialQuery': q });
+      }
+    });
+  }
+
+  @Builder
+  private shuttleSheetHost() {
+    ShuttleAndRoomsSheet({
+      onClose: () => {
+        this.showShuttle = false;
+      },
+      onOpenEmptyClassroomPortal: () => {
+        this.openPage('pages/WebBrowserPage', {
+          'title': '本部场地课表（空教室）',
+          'url': GradEasUrls.GCOURSE_CLASSROOM_PAGE
+        });
+      },
+      onNavigateBuilding: (building: HitBuildingInfo) => {
+        void this.navigateToClassroom(building.name);
+      }
+    });
   }
 }
